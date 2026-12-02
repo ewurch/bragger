@@ -6,14 +6,35 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/ewurch/bragger/internal/models"
 	"github.com/ewurch/bragger/internal/storage"
 )
 
+// profileCategories fixes the order of the help text; the field table is a map.
+var profileCategories = []string{"contact", "experience", "education", "skills", "certifications", "languages"}
+
+func profileFieldLines() string {
+	var b strings.Builder
+	for _, c := range profileCategories {
+		spec := models.ProfileFields[c]
+		required := "none"
+		if len(spec.Required) > 0 {
+			required = strings.Join(spec.Required, ", ")
+		}
+		fmt.Fprintf(&b, "  %-15s required: %s; optional: %s", c+":", required, strings.Join(spec.Optional, ", "))
+		if len(spec.Lists) > 0 {
+			fmt.Fprintf(&b, "; lists of strings: %s", strings.Join(spec.Lists, ", "))
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
 func printKBUsage() {
-	fmt.Println(`Candidate Knowledge Base - Manage your profile and contextual information
+	fmt.Print(strings.Replace(`Candidate Knowledge Base - Manage your profile and contextual information
 
 Usage:
   bragger kb <subcommand> [arguments]
@@ -26,62 +47,51 @@ Subcommands:
   remove <id>              Remove a KB entry
 
 Flags for add/update:
-  --type         Entry type: "profile" or "context" (required for add)
-  --category     Category (required). Profile: contact, experience, education, skills, certifications, languages
-  --data         JSON data for profile entries (e.g., '{"name":"John","email":"john@example.com"}')
-  --content      Text content for context entries
-  --source       Source of information (e.g., "cv-import", "user", "app-xxx")
+  --category     Category (required for add). A profile category (below) makes a profile entry
+                 that takes --data; any other category makes a context entry that takes --content
+  --data         JSON object for profile entries (e.g., '{"name":"Jane Roe","email":"jane@example.com"}')
+  --content      Text for context entries
+  --source       Where the fact came from (free text)
 
-Profile Categories & Required Fields:
-  contact:        name, email (optional: phone, location, linkedin, github, website)
-  experience:     company, role, start_date (optional: end_date, location, description, highlights)
-  education:      institution, degree (optional: field, start_date, end_date, gpa)
-  skills:         (optional: languages, frameworks, tools, databases, cloud, other)
-  certifications: name (optional: issuer, date, expiry_date, credential_id)
-  languages:      language (optional: proficiency)
-
+Profile categories and fields:
+@FIELDS@
 Examples:
   bragger kb show                                    # Show all KB entries
   bragger kb show profile                            # Show profile entries only
   bragger kb show context                            # Show context entries only
 
   # Add contact info
-  bragger kb add --type profile --category contact --source "cv-import" \
-    --data '{"name":"John Doe","email":"john@example.com","location":"New York"}'
+  bragger kb add --category contact --source "cv" \
+    --data '{"name":"Jane Roe","email":"jane@example.com","location":"New York"}'
 
   # Add work experience
-  bragger kb add --type profile --category experience --source "cv-import" \
+  bragger kb add --category experience --source "cv" \
     --data '{"company":"Acme Corp","role":"Senior Engineer","start_date":"2020-01","end_date":"present"}'
 
   # Add contextual information
-  bragger kb add --type context --category achievement --source "user" \
+  bragger kb add --category achievement --source "user" \
     --content "Led migration to microservices, reducing latency by 40%"
 
   bragger kb update kb-a1b2c3d4 --content "Updated achievement description"
-  bragger kb remove kb-a1b2c3d4`)
+  bragger kb remove kb-a1b2c3d4
+`, "@FIELDS@\n", profileFieldLines()+"\n", 1))
 }
 
 // kbFlags holds flags for kb add/update commands
 type kbFlags struct {
-	entryType string
-	category  string
-	data      string
-	content   string
-	source    string
+	category string
+	data     string
+	content  string
+	source   string
 }
 
 func registerKBFlags(fs *flag.FlagSet) *kbFlags {
 	f := &kbFlags{}
-	fs.StringVar(&f.entryType, "type", "", "Entry type: profile or context")
-	fs.StringVar(&f.category, "category", "", "Category (e.g., contact, experience, skills, achievement)")
-	fs.StringVar(&f.data, "data", "", "JSON data for profile entries")
-	fs.StringVar(&f.content, "content", "", "Text content for context entries")
-	fs.StringVar(&f.source, "source", "", "Source of information")
+	fs.StringVar(&f.category, "category", "", "Category (a profile category, or any name for a context entry)")
+	fs.StringVar(&f.data, "data", "", "JSON object for profile entries")
+	fs.StringVar(&f.content, "content", "", "Text for context entries")
+	fs.StringVar(&f.source, "source", "", "Where the fact came from (free text)")
 	return f
-}
-
-func (f *kbFlags) hasAnyFlag() bool {
-	return f.entryType != "" || f.category != "" || f.data != "" || f.content != "" || f.source != ""
 }
 
 func cmdKB(store *storage.KBStorage, subcommand string, args []string) {
@@ -158,65 +168,40 @@ func cmdKBShow(store *storage.KBStorage, args []string) {
 	fmt.Printf("\n%d entries\n", len(entries))
 }
 
+func fatal(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "Error: "+format+"\n", args...)
+	os.Exit(1)
+}
+
 func cmdKBAdd(store *storage.KBStorage, args []string) {
 	fs := flag.NewFlagSet("kb add", flag.ExitOnError)
 	flags := registerKBFlags(fs)
 	fs.Parse(args)
 
-	if !flags.hasAnyFlag() {
-		fmt.Println("Error: flags required. Use --type, --category, and --data or --content")
-		printKBUsage()
-		os.Exit(1)
-	}
-
-	// Validate type
-	if flags.entryType == "" {
-		fmt.Println("Error: --type is required (profile or context)")
-		os.Exit(1)
-	}
-
-	entryType := models.KBEntryType(flags.entryType)
-	if !entryType.IsValid() {
-		fmt.Println("Error: --type must be 'profile' or 'context'")
-		os.Exit(1)
-	}
-
-	// Validate category
 	if flags.category == "" {
-		fmt.Println("Error: --category is required")
-		os.Exit(1)
+		fatal("--category is required")
 	}
 
 	var entry *models.KBEntry
-
-	if entryType == models.KBTypeProfile {
-		// Validate profile category
-		cat := models.ProfileCategory(flags.category)
-		if !cat.IsValid() {
-			fmt.Println("Error: invalid profile category. Must be one of: contact, experience, education, skills, certifications, languages")
-			os.Exit(1)
+	if models.IsProfileCategory(flags.category) {
+		if flags.content != "" {
+			fatal("--content is for context entries; %s is a profile category, use --data", flags.category)
 		}
-
 		if flags.data == "" {
-			fmt.Println("Error: --data is required for profile entries")
-			os.Exit(1)
+			fatal("--data is required for the %s category", flags.category)
 		}
-
-		// Parse and validate data based on category
-		data, err := parseAndValidateProfileData(cat, flags.data)
+		data, err := models.CheckProfileData(flags.category, flags.data)
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			fatal("%v", err)
 		}
-
-		entry = models.NewProfileEntry(cat, data, flags.source)
+		entry = models.NewProfileEntry(flags.category, data, flags.source)
 	} else {
-		// Context entry
-		if flags.content == "" {
-			fmt.Println("Error: --content is required for context entries")
-			os.Exit(1)
+		if flags.data != "" {
+			fatal("--data is only for profile categories; %s is a context category, use --content", flags.category)
 		}
-
+		if flags.content == "" {
+			fatal("--content is required for the %s category", flags.category)
+		}
 		entry = models.NewContextEntry(flags.category, flags.content, flags.source)
 	}
 
@@ -229,73 +214,6 @@ func cmdKBAdd(store *storage.KBStorage, args []string) {
 	fmt.Printf("ID: %s\n", entry.ID)
 	fmt.Printf("Type: %s\n", entry.Type)
 	fmt.Printf("Category: %s\n", entry.Category)
-}
-
-func parseAndValidateProfileData(category models.ProfileCategory, jsonData string) (any, error) {
-	switch category {
-	case models.CategoryContact:
-		var data models.ContactData
-		if err := json.Unmarshal([]byte(jsonData), &data); err != nil {
-			return nil, fmt.Errorf("invalid JSON for contact: %v", err)
-		}
-		if err := data.Validate(); err != nil {
-			return nil, err
-		}
-		return data, nil
-
-	case models.CategoryExperience:
-		var data models.ExperienceEntry
-		if err := json.Unmarshal([]byte(jsonData), &data); err != nil {
-			return nil, fmt.Errorf("invalid JSON for experience: %v", err)
-		}
-		if err := data.Validate(); err != nil {
-			return nil, err
-		}
-		return data, nil
-
-	case models.CategoryEducation:
-		var data models.EducationEntry
-		if err := json.Unmarshal([]byte(jsonData), &data); err != nil {
-			return nil, fmt.Errorf("invalid JSON for education: %v", err)
-		}
-		if err := data.Validate(); err != nil {
-			return nil, err
-		}
-		return data, nil
-
-	case models.CategorySkills:
-		var data models.SkillsData
-		if err := json.Unmarshal([]byte(jsonData), &data); err != nil {
-			return nil, fmt.Errorf("invalid JSON for skills: %v", err)
-		}
-		if err := data.Validate(); err != nil {
-			return nil, err
-		}
-		return data, nil
-
-	case models.CategoryCertifications:
-		var data models.CertificationEntry
-		if err := json.Unmarshal([]byte(jsonData), &data); err != nil {
-			return nil, fmt.Errorf("invalid JSON for certification: %v", err)
-		}
-		if err := data.Validate(); err != nil {
-			return nil, err
-		}
-		return data, nil
-
-	case models.CategoryLanguages:
-		var data models.LanguageEntry
-		if err := json.Unmarshal([]byte(jsonData), &data); err != nil {
-			return nil, fmt.Errorf("invalid JSON for language: %v", err)
-		}
-		if err := data.Validate(); err != nil {
-			return nil, err
-		}
-		return data, nil
-
-	default:
-		return nil, fmt.Errorf("unknown category: %s", category)
-	}
 }
 
 func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
@@ -313,40 +231,49 @@ func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
 	flags := registerKBFlags(fs)
 	fs.Parse(args)
 
-	if !flags.hasAnyFlag() {
+	if fs.NFlag() == 0 {
 		fmt.Println("Error: at least one flag required for update")
 		os.Exit(1)
 	}
 
-	// Update fields based on entry type
+	// The stored type decides what may change, whatever the category implies today.
+	var data map[string]any
 	if entry.Type == models.KBTypeProfile {
+		if flags.content != "" {
+			fatal("--content is for context entries; entry %s holds --data", id)
+		}
+		if flags.category != "" {
+			fatal("--category cannot change on a profile entry")
+		}
 		if flags.data != "" {
-			cat := models.ProfileCategory(entry.Category)
-			data, err := parseAndValidateProfileData(cat, flags.data)
+			data, err = models.CheckProfileData(entry.Category, flags.data)
 			if err != nil {
-				fmt.Printf("Error: %v\n", err)
-				os.Exit(1)
+				fatal("%v", err)
 			}
-			entry.Data = data
 		}
 	} else {
-		if flags.content != "" {
-			entry.Content = flags.content
+		if flags.data != "" {
+			fatal("--data is only for profile entries; entry %s holds --content", id)
 		}
-	}
-
-	if flags.category != "" {
-		entry.Category = flags.category
-	}
-	if flags.source != "" {
-		entry.Source = flags.source
+		if models.IsProfileCategory(flags.category) {
+			fatal("--category %s is a profile category; a context entry cannot take it", flags.category)
+		}
 	}
 
 	err = store.Update(id, func(e *models.KBEntry) {
-		e.Category = entry.Category
-		e.Data = entry.Data
-		e.Content = entry.Content
-		e.Source = entry.Source
+		if data != nil {
+			e.Data = data
+		}
+		if flags.content != "" {
+			e.Content = flags.content
+		}
+		if flags.category != "" {
+			e.Category = flags.category
+		}
+		if flags.source != "" {
+			e.Source = flags.source
+		}
+		entry = e
 	})
 	if err != nil {
 		fmt.Printf("Error updating entry: %v\n", err)

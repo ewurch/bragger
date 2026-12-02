@@ -47,9 +47,9 @@ func TestKBStorageAddAndLoad(t *testing.T) {
 	store, _, cleanup := setupKBTestStorage(t)
 	defer cleanup()
 
-	entry := models.NewProfileEntry(models.CategoryContact, models.ContactData{
-		Name:  "John Doe",
-		Email: "john@example.com",
+	entry := models.NewProfileEntry("contact", map[string]any{
+		"name":  "John Doe",
+		"email": "john@example.com",
 	}, "test")
 
 	// Add entry
@@ -74,7 +74,7 @@ func TestKBStorageAddAndLoad(t *testing.T) {
 	if loaded.Type != models.KBTypeProfile {
 		t.Errorf("expected type profile, got %q", loaded.Type)
 	}
-	if loaded.Category != string(models.CategoryContact) {
+	if loaded.Category != "contact" {
 		t.Errorf("expected category contact, got %q", loaded.Category)
 	}
 }

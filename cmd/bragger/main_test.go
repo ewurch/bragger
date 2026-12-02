@@ -574,16 +574,21 @@ func TestKBHelp(t *testing.T) {
 
 	expectedStrings := []string{
 		"bragger kb <subcommand>",
-		"--type",
 		"--category",
 		"--data",
 		"--content",
+	}
+	for category := range models.ProfileFields {
+		expectedStrings = append(expectedStrings, category+":")
 	}
 
 	for _, s := range expectedStrings {
 		if !strings.Contains(output, s) {
 			t.Errorf("expected kb help to contain %q", s)
 		}
+	}
+	if strings.Contains(output, "--type") {
+		t.Error("kb help should not mention --type")
 	}
 }
 
@@ -597,7 +602,6 @@ func TestKBAddProfile(t *testing.T) {
 
 	t.Run("add contact", func(t *testing.T) {
 		output, err := runApp(t, workDir, "kb", "add",
-			"--type", "profile",
 			"--category", "contact",
 			"--source", "test",
 			"--data", `{"name":"John Doe","email":"john@example.com"}`)
@@ -614,7 +618,6 @@ func TestKBAddProfile(t *testing.T) {
 
 	t.Run("add experience", func(t *testing.T) {
 		output, err := runApp(t, workDir, "kb", "add",
-			"--type", "profile",
 			"--category", "experience",
 			"--source", "cv-import",
 			"--data", `{"company":"Acme Corp","role":"Senior Engineer","start_date":"2020-01"}`)
@@ -628,7 +631,6 @@ func TestKBAddProfile(t *testing.T) {
 
 	t.Run("add skills", func(t *testing.T) {
 		output, err := runApp(t, workDir, "kb", "add",
-			"--type", "profile",
 			"--category", "skills",
 			"--data", `{"languages":["Go","Python"],"frameworks":["React"]}`)
 		if err != nil {
@@ -649,7 +651,6 @@ func TestKBAddContext(t *testing.T) {
 
 	t.Run("add achievement", func(t *testing.T) {
 		output, err := runApp(t, workDir, "kb", "add",
-			"--type", "context",
 			"--category", "achievement",
 			"--source", "user",
 			"--content", "Led migration to microservices, reducing latency by 40%")
@@ -672,34 +673,8 @@ func TestKBAddErrors(t *testing.T) {
 	kbPath := filepath.Join(workDir, "candidate-kb.jsonl")
 	os.WriteFile(kbPath, []byte{}, 0644)
 
-	t.Run("missing type", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "add",
-			"--category", "contact",
-			"--data", `{"name":"John","email":"j@e.com"}`)
-		if err == nil {
-			t.Error("expected error when type is missing")
-		}
-		if !strings.Contains(output, "--type is required") {
-			t.Errorf("expected type error, got: %s", output)
-		}
-	})
-
-	t.Run("invalid type", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "add",
-			"--type", "invalid",
-			"--category", "contact",
-			"--data", `{"name":"John"}`)
-		if err == nil {
-			t.Error("expected error for invalid type")
-		}
-		if !strings.Contains(output, "--type must be") {
-			t.Errorf("expected type error, got: %s", output)
-		}
-	})
-
 	t.Run("missing category", func(t *testing.T) {
 		output, err := runApp(t, workDir, "kb", "add",
-			"--type", "profile",
 			"--data", `{"name":"John"}`)
 		if err == nil {
 			t.Error("expected error when category is missing")
@@ -709,22 +684,8 @@ func TestKBAddErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid profile category", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "add",
-			"--type", "profile",
-			"--category", "invalid-category",
-			"--data", `{"name":"John"}`)
-		if err == nil {
-			t.Error("expected error for invalid category")
-		}
-		if !strings.Contains(output, "invalid profile category") {
-			t.Errorf("expected category error, got: %s", output)
-		}
-	})
-
 	t.Run("missing data for profile", func(t *testing.T) {
 		output, err := runApp(t, workDir, "kb", "add",
-			"--type", "profile",
 			"--category", "contact")
 		if err == nil {
 			t.Error("expected error when data is missing")
@@ -736,7 +697,6 @@ func TestKBAddErrors(t *testing.T) {
 
 	t.Run("missing content for context", func(t *testing.T) {
 		output, err := runApp(t, workDir, "kb", "add",
-			"--type", "context",
 			"--category", "achievement")
 		if err == nil {
 			t.Error("expected error when content is missing")
@@ -748,7 +708,6 @@ func TestKBAddErrors(t *testing.T) {
 
 	t.Run("invalid JSON data", func(t *testing.T) {
 		output, err := runApp(t, workDir, "kb", "add",
-			"--type", "profile",
 			"--category", "contact",
 			"--data", `{invalid json}`)
 		if err == nil {
@@ -761,7 +720,6 @@ func TestKBAddErrors(t *testing.T) {
 
 	t.Run("contact missing required field", func(t *testing.T) {
 		output, err := runApp(t, workDir, "kb", "add",
-			"--type", "profile",
 			"--category", "contact",
 			"--data", `{"name":"John"}`) // missing email
 		if err == nil {
@@ -773,16 +731,144 @@ func TestKBAddErrors(t *testing.T) {
 	})
 }
 
+func exitCode(err error) int {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return 0
+}
+
+func TestKBAddCategoryDecidesType(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	if out, err := runApp(t, workDir, "kb", "add", "--category", "experience",
+		"--data", `{"company":"Acme","role":"Engineer","start_date":"2020-01"}`); err != nil {
+		t.Fatalf("add experience failed: %v\n%s", err, out)
+	}
+	if out, err := runApp(t, workDir, "kb", "add", "--category", "skill-detail", "--content", "Go"); err != nil {
+		t.Fatalf("add context failed: %v\n%s", err, out)
+	}
+	stdout, _, err := runAppSplit(t, workDir, "kb", "show", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []models.KBEntry
+	mustJSON(t, stdout, &entries)
+	if len(entries) != 2 || entries[0].Type != models.KBTypeProfile || entries[1].Type != models.KBTypeContext {
+		t.Errorf("unexpected entries: %+v", entries)
+	}
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"profile with content", []string{"--category", "experience", "--content", "x"}, "--data"},
+		{"context with data", []string{"--category", "skill-detail", "--data", "{}"}, "--content"},
+		{"profile with nothing", []string{"--category", "experience"}, "--data"},
+		{"context with nothing", []string{"--category", "skill-detail"}, "--content"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stderr, err := runAppSplit(t, workDir, append([]string{"kb", "add"}, tc.args...)...)
+			if exitCode(err) != 1 {
+				t.Fatalf("expected exit 1, got %v", err)
+			}
+			if !strings.Contains(stderr, tc.want) {
+				t.Errorf("stderr should name %s: %s", tc.want, stderr)
+			}
+		})
+	}
+
+	_, _, err = runAppSplit(t, workDir, "kb", "add", "--type", "profile", "--category", "contact")
+	if exitCode(err) != 2 {
+		t.Errorf("--type should be an unknown flag (exit 2), got %v", err)
+	}
+}
+
+func TestKBUpdateRefusals(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	exp, err := runApp(t, workDir, "kb", "add", "--category", "experience",
+		"--data", `{"company":"Acme","role":"Engineer","start_date":"2020-01"}`)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, exp)
+	}
+	ctx, err := runApp(t, workDir, "kb", "add", "--category", "skill-detail", "--content", "Go")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, ctx)
+	}
+	expID, ctxID := extractKBID(exp), extractKBID(ctx)
+	path := filepath.Join(workDir, "candidate-kb.jsonl")
+	before, _ := os.ReadFile(path)
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"content on profile", []string{expID, "--content", "x"}, "--content"},
+		{"data on context", []string{ctxID, "--data", `{"name":"Jane Roe"}`}, "--data"},
+		{"category on profile", []string{expID, "--category", "education"}, "--category"},
+		{"profile category on context", []string{ctxID, "--category", "experience"}, "--category"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stderr, err := runAppSplit(t, workDir, append([]string{"kb", "update"}, tc.args...)...)
+			if exitCode(err) != 1 {
+				t.Fatalf("expected exit 1, got %v", err)
+			}
+			if !strings.Contains(stderr, tc.want) {
+				t.Errorf("stderr should name %s: %s", tc.want, stderr)
+			}
+			after, _ := os.ReadFile(path)
+			if !bytes.Equal(before, after) {
+				t.Errorf("file changed")
+			}
+		})
+	}
+
+	if out, err := runApp(t, workDir, "kb", "update", ctxID, "--category", "skill-gap"); err != nil {
+		t.Fatalf("renaming a context category should work: %v\n%s", err, out)
+	}
+	if out, err := runApp(t, workDir, "kb", "update", expID, "--data", `{"company":"Globex","role":"Engineer","start_date":"2021-01"}`); err != nil {
+		t.Fatalf("updating profile data should work: %v\n%s", err, out)
+	}
+}
+
+func TestKBUpdateFollowsStoredType(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	path := filepath.Join(workDir, "candidate-kb.jsonl")
+	line := `{"id":"kb-0000aaaa","type":"context","category":"skills","content":"soft skills","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(line), 0644); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, err := runAppSplit(t, workDir, "kb", "show", "--json")
+	if err != nil || !strings.Contains(stdout, "kb-0000aaaa") {
+		t.Fatalf("legacy entry should show: %v\n%s", err, stdout)
+	}
+	if out, err := runApp(t, workDir, "kb", "update", "kb-0000aaaa", "--content", "new"); err != nil {
+		t.Fatalf("update failed: %v\n%s", err, out)
+	}
+	stdout, _, _ = runAppSplit(t, workDir, "kb", "show", "--json")
+	if !strings.Contains(stdout, `"content": "new"`) && !strings.Contains(stdout, `"content":"new"`) {
+		t.Errorf("content not updated:\n%s", stdout)
+	}
+}
+
 func TestKBShowFilters(t *testing.T) {
 	workDir, cleanup := setupIntegrationTest(t)
 	defer cleanup()
 
-	exp, err := runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "experience",
+	exp, err := runApp(t, workDir, "kb", "add", "--category", "experience",
 		"--data", `{"company":"Acme","role":"Dev","start_date":"2020-01"}`)
 	if err != nil {
 		t.Fatalf("add experience failed: %v\n%s", err, exp)
 	}
-	ctx, err := runApp(t, workDir, "kb", "add", "--type", "context", "--category", "skill-detail",
+	ctx, err := runApp(t, workDir, "kb", "add", "--category", "skill-detail",
 		"--content", "Knows Go well")
 	if err != nil {
 		t.Fatalf("add context failed: %v\n%s", err, ctx)
@@ -857,7 +943,7 @@ func TestCLIRemoveConfirm(t *testing.T) {
 		t.Fatalf("add failed: %v\n%s", err, out)
 	}
 	appID := extractAppID(out)
-	kbOut, err := runApp(t, workDir, "kb", "add", "--type", "context", "--category", "note",
+	kbOut, err := runApp(t, workDir, "kb", "add", "--category", "note",
 		"--content", "Jane Roe prefers remote")
 	if err != nil {
 		t.Fatalf("kb add failed: %v\n%s", err, kbOut)
@@ -898,7 +984,6 @@ func TestKBUpdate(t *testing.T) {
 
 	// Add an entry to update
 	addOutput, _ := runApp(t, workDir, "kb", "add",
-		"--type", "context",
 		"--category", "achievement",
 		"--content", "Original content")
 	kbID := extractKBID(addOutput)
@@ -935,7 +1020,6 @@ func TestKBRemove(t *testing.T) {
 
 	// Add an entry to remove
 	addOutput, _ := runApp(t, workDir, "kb", "add",
-		"--type", "context",
 		"--category", "test",
 		"--content", "To be removed")
 	kbID := extractKBID(addOutput)
@@ -1186,9 +1270,9 @@ func TestCLIKBShowJSON(t *testing.T) {
 	workDir, cleanup := setupIntegrationTest(t)
 	defer cleanup()
 
-	runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "contact",
+	runApp(t, workDir, "kb", "add", "--category", "contact",
 		"--data", `{"name":"Jane Roe","email":"jane@example.com"}`)
-	runApp(t, workDir, "kb", "add", "--type", "context", "--category", "preference",
+	runApp(t, workDir, "kb", "add", "--category", "preference",
 		"--content", "Prefers remote work")
 
 	for _, tc := range []struct {
