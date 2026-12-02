@@ -382,7 +382,12 @@ func cmdShow(store *storage.Storage, args []string) {
 	asJSON := fs.Bool("json", false, "Print the application as JSON")
 	id, err := parseIDArgs(fs, args)
 	if err != nil {
-		fmt.Println("Usage: bragger show <id> [--json]")
+		usage := "Usage: bragger show <id> [--json]"
+		if *asJSON {
+			fmt.Fprintln(os.Stderr, usage)
+		} else {
+			fmt.Println(usage)
+		}
 		os.Exit(1)
 	}
 

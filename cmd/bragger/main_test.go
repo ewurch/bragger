@@ -1190,6 +1190,22 @@ func TestCLIShowJSONFlagOrder(t *testing.T) {
 	}
 }
 
+func TestCLIShowJSONMissingID(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	stdout, stderr, err := runAppSplit(t, workDir, "show", "--json")
+	if err == nil {
+		t.Error("expected non-zero exit")
+	}
+	if stdout != "" {
+		t.Errorf("stdout should be empty, got %q", stdout)
+	}
+	if !strings.Contains(stderr, "Usage: bragger show") {
+		t.Errorf("stderr should carry the usage, got %q", stderr)
+	}
+}
+
 func TestCLIStatsJSON(t *testing.T) {
 	workDir, cleanup := setupIntegrationTest(t)
 	defer cleanup()
