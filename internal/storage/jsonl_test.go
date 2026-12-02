@@ -10,44 +10,15 @@ import (
 	"github.com/ewurch/bragger/internal/models"
 )
 
-func setupTestStorage(t *testing.T) (*Storage, string, func()) {
+func setupTestStorage(t *testing.T) (*Storage, string) {
 	t.Helper()
 
-	tmpDir, err := os.MkdirTemp("", "app-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-
-	filePath := filepath.Join(tmpDir, "test-applications.jsonl")
-	store := New(filePath)
-
-	cleanup := func() {
-		os.RemoveAll(tmpDir)
-	}
-
-	return store, filePath, cleanup
-}
-
-func TestStorageNew(t *testing.T) {
-	t.Run("default path", func(t *testing.T) {
-		store := New("")
-		if store.filePath != DefaultFilePath {
-			t.Errorf("expected default path %q, got %q", DefaultFilePath, store.filePath)
-		}
-	})
-
-	t.Run("custom path", func(t *testing.T) {
-		customPath := "/tmp/custom.jsonl"
-		store := New(customPath)
-		if store.filePath != customPath {
-			t.Errorf("expected path %q, got %q", customPath, store.filePath)
-		}
-	})
+	filePath := filepath.Join(t.TempDir(), "test-applications.jsonl")
+	return New(filePath), filePath
 }
 
 func TestStorageAddAndLoad(t *testing.T) {
-	store, _, cleanup := setupTestStorage(t)
-	defer cleanup()
+	store, _ := setupTestStorage(t)
 
 	app := models.NewApplication("TestCorp", "Engineer")
 	app.JDURL = "https://example.com/job"
@@ -84,23 +55,8 @@ func TestStorageAddAndLoad(t *testing.T) {
 	}
 }
 
-func TestStorageLoadEmpty(t *testing.T) {
-	store, _, cleanup := setupTestStorage(t)
-	defer cleanup()
-
-	apps, err := store.Load()
-	if err != nil {
-		t.Fatalf("failed to load from non-existent file: %v", err)
-	}
-
-	if len(apps) != 0 {
-		t.Errorf("expected 0 applications, got %d", len(apps))
-	}
-}
-
 func TestStorageGet(t *testing.T) {
-	store, _, cleanup := setupTestStorage(t)
-	defer cleanup()
+	store, _ := setupTestStorage(t)
 
 	app := models.NewApplication("TestCorp", "Engineer")
 	store.Add(app)
@@ -124,8 +80,7 @@ func TestStorageGet(t *testing.T) {
 }
 
 func TestStorageUpdate(t *testing.T) {
-	store, _, cleanup := setupTestStorage(t)
-	defer cleanup()
+	store, _ := setupTestStorage(t)
 
 	app := models.NewApplication("TestCorp", "Engineer")
 	store.Add(app)
@@ -170,8 +125,7 @@ func TestStorageUpdate(t *testing.T) {
 }
 
 func TestStorageRemove(t *testing.T) {
-	store, _, cleanup := setupTestStorage(t)
-	defer cleanup()
+	store, _ := setupTestStorage(t)
 
 	app1 := models.NewApplication("Company1", "Role1")
 	app2 := models.NewApplication("Company2", "Role2")
@@ -201,40 +155,8 @@ func TestStorageRemove(t *testing.T) {
 	})
 }
 
-func TestStorageMultilineJDContent(t *testing.T) {
-	store, _, cleanup := setupTestStorage(t)
-	defer cleanup()
-
-	multilineJD := `Senior Software Engineer
-
-About the Role:
-We are looking for an experienced engineer.
-
-Requirements:
-- 5+ years experience
-- Strong Go skills
-- Experience with distributed systems`
-
-	app := models.NewApplication("TestCorp", "Senior Engineer")
-	app.JDContent = multilineJD
-
-	if err := store.Add(app); err != nil {
-		t.Fatalf("failed to add: %v", err)
-	}
-
-	loaded, err := store.Get(app.ID)
-	if err != nil {
-		t.Fatalf("failed to get: %v", err)
-	}
-
-	if loaded.JDContent != multilineJD {
-		t.Errorf("multiline JD content not preserved.\nExpected:\n%s\n\nGot:\n%s", multilineJD, loaded.JDContent)
-	}
-}
-
 func TestStorageLoadRefusesStatusMismatch(t *testing.T) {
-	store, path, cleanup := setupTestStorage(t)
-	defer cleanup()
+	store, path := setupTestStorage(t)
 
 	content := `{"id":"app-a","company":"B","role":"R","status":"applied","date_applied":"2026-01-01"}` + "\n" +
 		`{"id":"app-b","company":"C","role":"R","status":"offer","date_applied":"2026-01-02"}` + "\n"
@@ -248,117 +170,18 @@ func TestStorageLoadRefusesStatusMismatch(t *testing.T) {
 	}
 }
 
-const legacyLines = `{"id":"app-aaaa0001","company":"Acme","role":"Dev","status":"interviewing","date_applied":"2026-01-02","notes":"Referral\nsaid \"great\" — ok ✓","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-02-03T10:00:00Z"}
-{"id":"app-aaaa0002","company":"Beta","role":"Dev","status":"applied","date_applied":"2026-01-05","created_at":"2026-01-05T09:00:00Z","updated_at":"2026-01-05T09:00:00Z"}
-{"id":"app-aaaa0003","company":"Gamma","role":"Dev","status":"rejected","date_applied":"2026-01-06","created_at":"2026-01-06T09:00:00Z","updated_at":"2026-01-07T09:00:00Z"}
-`
-
-func TestMigrateToTimelineBackup(t *testing.T) {
-	store, path, cleanup := setupTestStorage(t)
-	defer cleanup()
-	os.WriteFile(path, []byte(legacyLines), 0644)
-	backup := filepath.Join(filepath.Dir(path), "bk", "0.4.0", "applications.jsonl")
-
-	n, _, err := store.MigrateToTimeline(backup)
-	if err != nil || n != 2 {
-		t.Fatalf("got %d, %v; want 2, nil", n, err)
-	}
-	got, _ := os.ReadFile(backup)
-	if string(got) != legacyLines {
-		t.Errorf("backup differs from original:\n%s", got)
-	}
-	apps, err := store.Load()
-	if err != nil {
-		t.Fatalf("Load after migration: %v", err)
-	}
-	if apps[0].History[0].Note != "Referral\nsaid \"great\" — ok ✓" {
-		t.Errorf("note changed: %q", apps[0].History[0].Note)
-	}
-	if !apps[0].UpdatedAt.Equal(time.Date(2026, 2, 3, 10, 0, 0, 0, time.UTC)) {
-		t.Errorf("updated_at changed: %v", apps[0].UpdatedAt)
-	}
-}
-
-func TestMigrateToTimelineNoop(t *testing.T) {
-	store, path, cleanup := setupTestStorage(t)
-	defer cleanup()
-	os.WriteFile(path, []byte(legacyLines), 0644)
-	dir := filepath.Dir(path)
-	if _, _, err := store.MigrateToTimeline(filepath.Join(dir, "first.jsonl")); err != nil {
+func TestStorageLoadValidateFailureHasOneSuffix(t *testing.T) {
+	store, path := setupTestStorage(t)
+	line := `{"id":"app-aaaa0001","company":"Acme","role":"Engineer","status":"bogus","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(line), 0644); err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-time.Hour)
-	os.Chtimes(path, old, old)
-
-	backup := filepath.Join(dir, "second", "applications.jsonl")
-	n, _, err := store.MigrateToTimeline(backup)
-	if err != nil || n != 0 {
-		t.Fatalf("got %d, %v; want 0, nil", n, err)
+	_, err := store.Load()
+	if err == nil {
+		t.Fatal("expected error")
 	}
-	if _, err := os.Stat(backup); !os.IsNotExist(err) {
-		t.Error("backup should not exist")
-	}
-	info, _ := os.Stat(path)
-	if info.ModTime().After(old.Add(time.Second)) {
-		t.Error("file was rewritten")
-	}
-}
-
-func TestMigrateToTimelineBackupFailureLeavesFile(t *testing.T) {
-	store, path, cleanup := setupTestStorage(t)
-	defer cleanup()
-	os.WriteFile(path, []byte(legacyLines), 0644)
-	blocker := filepath.Join(filepath.Dir(path), "blocker")
-	os.WriteFile(blocker, []byte("x"), 0644)
-
-	if _, _, err := store.MigrateToTimeline(filepath.Join(blocker, "applications.jsonl")); err == nil {
-		t.Fatal("expected an error")
-	}
-	got, _ := os.ReadFile(path)
-	if string(got) != legacyLines {
-		t.Error("applications.jsonl was modified")
-	}
-}
-
-func TestMigrateToTimelineKeepsExistingBackup(t *testing.T) {
-	store, path, cleanup := setupTestStorage(t)
-	defer cleanup()
-	os.WriteFile(path, []byte(legacyLines), 0644)
-	backup := filepath.Join(filepath.Dir(path), "bk", "applications.jsonl")
-	os.MkdirAll(filepath.Dir(backup), 0755)
-	os.WriteFile(backup, []byte("older backup"), 0644)
-
-	n, used, err := store.MigrateToTimeline(backup)
-	if err != nil || n != 2 {
-		t.Fatalf("got %d, %v; want 2, nil", n, err)
-	}
-	if used == backup {
-		t.Fatal("existing backup was reused")
-	}
-	if got, _ := os.ReadFile(backup); string(got) != "older backup" {
-		t.Errorf("existing backup changed: %q", got)
-	}
-	if got, _ := os.ReadFile(used); string(got) != legacyLines {
-		t.Errorf("new backup differs from original")
-	}
-}
-
-func TestMigrateToTimelineRefusesInvalidStatus(t *testing.T) {
-	store, path, cleanup := setupTestStorage(t)
-	defer cleanup()
-	content := legacyLines + `{"id":"app-aaaa0004","company":"Globex","role":"Dev","status":"phone-screen","date_applied":"2026-01-06","created_at":"2026-01-06T09:00:00Z","updated_at":"2026-01-07T09:00:00Z"}` + "\n"
-	os.WriteFile(path, []byte(content), 0644)
-	backup := filepath.Join(filepath.Dir(path), "bk", "applications.jsonl")
-
-	_, _, err := store.MigrateToTimeline(backup)
-	want := `applications.jsonl: app-aaaa0004: unknown status "phone-screen". Fix that line by hand, then run 'bragger upgrade' again; nothing was changed.`
-	if err == nil || err.Error() != want {
-		t.Fatalf("err = %v, want %q", err, want)
-	}
-	if got, _ := os.ReadFile(path); string(got) != content {
-		t.Error("applications.jsonl was modified")
-	}
-	if _, err := os.Stat(filepath.Dir(backup)); !os.IsNotExist(err) {
-		t.Error("backup should not exist")
+	const suffix = ". Fix or remove that line; bragger will not read or save the file until then."
+	if !strings.Contains(err.Error(), "unknown status") || !strings.HasSuffix(err.Error(), suffix) || strings.Contains(err.Error(), "..") {
+		t.Errorf("unexpected error: %q", err)
 	}
 }

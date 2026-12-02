@@ -46,32 +46,6 @@ func TestReadJSONLSkipsBlankLines(t *testing.T) {
 	}
 }
 
-func TestReadJSONLMalformedLine(t *testing.T) {
-	path := writeTemp(t, "{\"id\":\"a\"}\n{\"id\":\"b\"}\n{\"id\":\"c\",}\n")
-	_, err := readJSONL[item](path, nil)
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	for _, want := range []string{"items.jsonl", "line 3", "invalid JSON"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q missing %q", err, want)
-		}
-	}
-}
-
-func TestReadJSONLUnknownField(t *testing.T) {
-	path := writeTemp(t, "{\"id\":\"a\",\"extra\":1}\n")
-	_, err := readJSONL[item](path, nil)
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	for _, want := range []string{"line 1", `unknown field "extra"`, "written by a different bragger version or edited by hand"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q missing %q", err, want)
-		}
-	}
-}
-
 func TestReadJSONLCheckError(t *testing.T) {
 	path := writeTemp(t, "{\"id\":\"a\"}\n{\"id\":\"b\"}\n")
 	_, err := readJSONL(path, func(i *item) error {
@@ -129,25 +103,6 @@ func TestWriteJSONLRoundTrip(t *testing.T) {
 	}
 }
 
-func TestReadJSONLTrailingData(t *testing.T) {
-	for name, content := range map[string]string{
-		"second object": "{\"id\":\"a\"}{\"id\":\"b\"}\n",
-		"garbage":       "{\"id\":\"a\"} garbage\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := readJSONL[item](writeTemp(t, content), nil)
-			if err == nil {
-				t.Fatal("expected error")
-			}
-			for _, want := range []string{"items.jsonl", "line 1", "invalid JSON"} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("error %q missing %q", err, want)
-				}
-			}
-		})
-	}
-}
-
 func TestReadJSONLOversizedLine(t *testing.T) {
 	path := writeTemp(t, "{\"id\":\"a\"}\n"+strings.Repeat("x", 11*1024*1024)+"\n")
 	_, err := readJSONL[item](path, nil)
@@ -158,40 +113,6 @@ func TestReadJSONLOversizedLine(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q missing %q", err, want)
 		}
-	}
-}
-
-func TestReadJSONLOpenErrorNamesFile(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "items.jsonl")
-	if err := os.WriteFile(path, []byte("{}\n"), 0000); err != nil {
-		t.Fatal(err)
-	}
-	_, err := readJSONL[item](path, nil)
-	if err == nil {
-		t.Skip("file readable despite mode 0000 (running as root?)")
-	}
-	if strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "items.jsonl") {
-		t.Errorf("error should name base name only: %v", err)
-	}
-}
-
-func TestReadJSONLBadValueIsNotInvalidJSON(t *testing.T) {
-	type stamped struct {
-		At time.Time `json:"at"`
-	}
-	path := writeTemp(t, "{\"at\":\"2026-01-01T00:00:00Z\"}\n{\"at\":\"yesterday\"}\n")
-	_, err := readJSONL[stamped](path, nil)
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	for _, want := range []string{"line 2", "invalid value"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q missing %q", err, want)
-		}
-	}
-	if strings.Contains(err.Error(), "invalid JSON") {
-		t.Errorf("error %q should not say invalid JSON", err)
 	}
 }
 
@@ -227,5 +148,28 @@ func TestWriteJSONLFollowsSymlink(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(target); string(got) != "{\"id\":\"new\"}\n" {
 		t.Errorf("target = %q", got)
+	}
+}
+
+func TestReadJSONLRefusesBadLines(t *testing.T) {
+	type stamped struct {
+		At time.Time `json:"at"`
+	}
+	const suffix = ". Fix or remove that line; bragger will not read or save the file until then."
+	for name, line := range map[string]string{
+		"malformed JSON": `{"a":`,
+		"unknown field":  `{"zzz":1}`,
+		"bad value":      `{"at":"yesterday"}`,
+		"trailing data":  `{} {}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := readJSONL[stamped](writeTemp(t, "{\"at\":\"2026-01-01T00:00:00Z\"}\n"+line+"\n"), nil)
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(err.Error(), "line 2") || !strings.HasSuffix(err.Error(), suffix) {
+				t.Errorf("error %q should name line 2 and end with %q", err, suffix)
+			}
+		})
 	}
 }

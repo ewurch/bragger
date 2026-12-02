@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"os"
 	"time"
 
 	"github.com/ewurch/bragger/internal/models"
@@ -9,166 +8,15 @@ import (
 
 const DefaultKBFilePath = "candidate-kb.jsonl"
 
-type KBStorage struct {
-	filePath string
-}
+type KBStorage = Store[models.KBEntry]
 
-func NewKBStorage(filePath string) *KBStorage {
-	if filePath == "" {
-		filePath = DefaultKBFilePath
+func NewKBStorage(path string) *KBStorage {
+	if path == "" {
+		path = DefaultKBFilePath
 	}
-	return &KBStorage{filePath: filePath}
-}
-
-func (s *KBStorage) Load() ([]*models.KBEntry, error) {
-	return readJSONL[models.KBEntry](s.filePath, nil)
-}
-
-func (s *KBStorage) Save(entries []*models.KBEntry) error {
-	return writeJSONL(s.filePath, entries)
-}
-
-func (s *KBStorage) Add(entry *models.KBEntry) error {
-	entries, err := s.Load()
-	if err != nil {
-		return err
+	return &KBStorage{
+		path:  path,
+		id:    func(e *models.KBEntry) string { return e.ID },
+		touch: func(e *models.KBEntry, t time.Time) { e.UpdatedAt = t },
 	}
-	entries = append(entries, entry)
-	return s.Save(entries)
-}
-
-func (s *KBStorage) Get(id string) (*models.KBEntry, error) {
-	entries, err := s.Load()
-	if err != nil {
-		return nil, err
-	}
-
-	for _, entry := range entries {
-		if entry.ID == id {
-			return entry, nil
-		}
-	}
-	return nil, os.ErrNotExist
-}
-
-func (s *KBStorage) Update(id string, updateFn func(*models.KBEntry)) error {
-	entries, err := s.Load()
-	if err != nil {
-		return err
-	}
-
-	found := false
-	for _, entry := range entries {
-		if entry.ID == id {
-			updateFn(entry)
-			entry.UpdatedAt = time.Now()
-			found = true
-			break
-		}
-	}
-
-	if !found {
-		return os.ErrNotExist
-	}
-
-	return s.Save(entries)
-}
-
-func (s *KBStorage) Remove(id string) error {
-	entries, err := s.Load()
-	if err != nil {
-		return err
-	}
-
-	var filtered []*models.KBEntry
-	found := false
-	for _, entry := range entries {
-		if entry.ID == id {
-			found = true
-			continue
-		}
-		filtered = append(filtered, entry)
-	}
-
-	if !found {
-		return os.ErrNotExist
-	}
-
-	return s.Save(filtered)
-}
-
-// GetByType returns all entries of a specific type
-func (s *KBStorage) GetByType(entryType models.KBEntryType) ([]*models.KBEntry, error) {
-	entries, err := s.Load()
-	if err != nil {
-		return nil, err
-	}
-
-	var filtered []*models.KBEntry
-	for _, entry := range entries {
-		if entry.Type == entryType {
-			filtered = append(filtered, entry)
-		}
-	}
-	return filtered, nil
-}
-
-// GetByCategory returns all entries of a specific category
-func (s *KBStorage) GetByCategory(category string) ([]*models.KBEntry, error) {
-	entries, err := s.Load()
-	if err != nil {
-		return nil, err
-	}
-
-	var filtered []*models.KBEntry
-	for _, entry := range entries {
-		if entry.Category == category {
-			filtered = append(filtered, entry)
-		}
-	}
-	return filtered, nil
-}
-
-// GetProfile returns all profile entries
-func (s *KBStorage) GetProfile() ([]*models.KBEntry, error) {
-	return s.GetByType(models.KBTypeProfile)
-}
-
-// GetContext returns all contextual entries
-func (s *KBStorage) GetContext() ([]*models.KBEntry, error) {
-	return s.GetByType(models.KBTypeContext)
-}
-
-// GetContact returns the contact profile entry (there should be at most one)
-func (s *KBStorage) GetContact() (*models.KBEntry, error) {
-	entries, err := s.GetByCategory(string(models.CategoryContact))
-	if err != nil {
-		return nil, err
-	}
-	if len(entries) == 0 {
-		return nil, os.ErrNotExist
-	}
-	return entries[0], nil
-}
-
-// GetExperience returns all experience entries
-func (s *KBStorage) GetExperience() ([]*models.KBEntry, error) {
-	return s.GetByCategory(string(models.CategoryExperience))
-}
-
-// GetEducation returns all education entries
-func (s *KBStorage) GetEducation() ([]*models.KBEntry, error) {
-	return s.GetByCategory(string(models.CategoryEducation))
-}
-
-// GetSkills returns the skills profile entry (there should be at most one)
-func (s *KBStorage) GetSkills() (*models.KBEntry, error) {
-	entries, err := s.GetByCategory(string(models.CategorySkills))
-	if err != nil {
-		return nil, err
-	}
-	if len(entries) == 0 {
-		return nil, os.ErrNotExist
-	}
-	return entries[0], nil
 }

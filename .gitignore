@@ -12,6 +12,7 @@ bin/
 applications.jsonl
 candidate-kb.jsonl
 *.jsonl.bak
+*.jsonl.lock
 output/
 outputs/
 .bragger/

@@ -2,46 +2,52 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"strings"
 )
 
 // parseOptionalPositional parses args into fs, accepting one positional
-// argument either before or after the flags. It returns "" when there is none.
-func parseOptionalPositional(fs *flag.FlagSet, args []string) (string, error) {
+// argument either before or after the flags, and exits on any other. It
+// returns "" when there is none.
+func parseOptionalPositional(fs *flag.FlagSet, args []string) string {
+	fs.Parse(args)
+	if fs.NArg() == 0 {
+		return ""
+	}
+	pos := fs.Arg(0)
+	fs.Parse(fs.Args()[1:])
+	noStrayArgs(fs)
+	return pos
+}
+
+// idArg splits the id that leads the arguments of update and remove. Without
+// one it parses args with fs, so -h prints the flags and exits 0, then exits
+// with usage.
+func idArg(fs *flag.FlagSet, usage string, args []string) (string, []string) {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		if err := fs.Parse(args[1:]); err != nil {
-			return "", err
-		}
-		return args[0], nil
+		return args[0], args[1:]
 	}
-	if err := fs.Parse(args); err != nil {
-		return "", err
-	}
-	return fs.Arg(0), nil
+	fs.Parse(args)
+	log.Fatal(usage)
+	return "", nil
 }
 
-// parseIDArgs parses args into fs and returns the id, which may come before
-// or after the flags. It returns an error when there is no id.
-func parseIDArgs(fs *flag.FlagSet, args []string) (string, error) {
-	id, err := parseOptionalPositional(fs, args)
-	if err != nil {
-		return "", err
+// noStrayArgs exits when parsing stopped at a positional argument, which
+// would silently drop every flag after it (an unquoted value with spaces).
+func noStrayArgs(fs *flag.FlagSet) {
+	if fs.NArg() > 0 {
+		log.Fatalf("Error: unexpected argument %q (quote values that contain spaces)", fs.Arg(0))
 	}
-	if id == "" {
-		return "", errors.New("missing id")
-	}
-	return id, nil
 }
 
-// printJSON writes v to stdout as indented JSON followed by a newline.
-func printJSON(v any) error {
+// printJSON writes v to stdout as indented JSON followed by a newline,
+// and exits if v cannot be encoded.
+func printJSON(v any) {
 	out, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return err
+		log.Fatalf("Error encoding JSON: %v", err)
 	}
 	fmt.Println(string(out))
-	return nil
 }

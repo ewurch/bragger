@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -43,20 +44,18 @@ type Event struct {
 }
 
 type Application struct {
-	ID          string  `json:"id"`
-	Company     string  `json:"company"`
-	Role        string  `json:"role"`
-	Status      Status  `json:"status"`
-	DateApplied string  `json:"date_applied"`
-	JDURL       string  `json:"jd_url,omitempty"`
-	JDContent   string  `json:"jd_content,omitempty"`
-	ResumePath  string  `json:"resume_path,omitempty"`
-	CompanyURL  string  `json:"company_url,omitempty"`
-	History     []Event `json:"history,omitempty"`
-	// Notes is the legacy free-text field, read only so it can be migrated into History.
-	Notes     string    `json:"notes,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID          string    `json:"id"`
+	Company     string    `json:"company"`
+	Role        string    `json:"role"`
+	Status      Status    `json:"status"`
+	DateApplied string    `json:"date_applied"`
+	JDURL       string    `json:"jd_url,omitempty"`
+	JDContent   string    `json:"jd_content,omitempty"`
+	ResumePath  string    `json:"resume_path,omitempty"`
+	CompanyURL  string    `json:"company_url,omitempty"`
+	History     []Event   `json:"history,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 func GenerateID() string {
@@ -93,17 +92,30 @@ func (a *Application) AddNote(text string, at time.Time) {
 	a.History = append(a.History, Event{At: at, Note: text})
 }
 
-// Validate reports data that cannot be trusted: a legacy notes field, or a
+// Validate reports data that cannot be trusted: an unknown status, or a
 // status that disagrees with the timeline.
 func (a *Application) Validate() error {
-	if a.Notes != "" {
-		return fmt.Errorf("old \"notes\" field. Run 'bragger upgrade' to move notes into the timeline.")
+	if !a.Status.IsValid() {
+		return unknownStatusError(a.Status)
+	}
+	for _, e := range a.History {
+		if e.Status != "" && !e.Status.IsValid() {
+			return unknownStatusError(e.Status)
+		}
 	}
 	last := a.timelineStatus()
 	if a.Status != last {
-		return fmt.Errorf("status %q does not match the timeline (last status: %q). Fix that line by hand.", a.Status, last)
+		return fmt.Errorf("status %q does not match the timeline (last status: %q)", a.Status, last)
 	}
 	return nil
+}
+
+func unknownStatusError(s Status) error {
+	names := make([]string, len(AllStatuses))
+	for i, v := range AllStatuses {
+		names[i] = string(v)
+	}
+	return fmt.Errorf("unknown status %q (valid: %s)", s, strings.Join(names, ", "))
 }
 
 // timelineStatus is the status the timeline ends on: the last status event,
@@ -116,32 +128,6 @@ func (a *Application) timelineStatus() Status {
 		}
 	}
 	return last
-}
-
-// MigrateLegacy moves a v0.4 record into the timeline: its notes become a
-// note event and a status the timeline lacks becomes a status event, both
-// stamped with lastChange (UpdatedAt when nothing better is known). An empty
-// status becomes applied. It reports whether anything changed.
-func (a *Application) MigrateLegacy() bool {
-	at := a.UpdatedAt
-	if t, ok := a.lastChange(); ok {
-		at = t
-	}
-	changed := false
-	if a.Status == "" {
-		a.Status = StatusApplied
-		changed = true
-	}
-	if a.Notes != "" {
-		a.AddNote(a.Notes, at)
-		a.Notes = ""
-		changed = true
-	}
-	if last := a.timelineStatus(); a.Status != last {
-		a.History = append(a.History, Event{At: at, Status: a.Status})
-		changed = true
-	}
-	return changed
 }
 
 // lastChange is when the application last changed: UpdatedAt, or the applied
@@ -173,17 +159,4 @@ func AutoClose(apps []*Application, now time.Time) []*Application {
 		}
 	}
 	return closed
-}
-
-// QuietDays is the whole days since the last change of an interviewing
-// application that has been quiet for QuietAfter or more, and 0 otherwise.
-func (a *Application) QuietDays(now time.Time) int {
-	if a.Status != StatusInterviewing {
-		return 0
-	}
-	last, ok := a.lastChange()
-	if !ok || now.Sub(last) < QuietAfter {
-		return 0
-	}
-	return int(now.Sub(last) / (24 * time.Hour))
 }

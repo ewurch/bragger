@@ -7,13 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 )
-
-var unknownFieldRe = regexp.MustCompile(`unknown field "([^"]*)"`)
 
 // readJSONL reads one *T per non-blank line, rejecting malformed lines,
 // unknown fields and anything check refuses. A missing file is an empty list.
@@ -22,16 +18,12 @@ func readJSONL[T any](path string, check func(*T) error) ([]*T, error) {
 	if os.IsNotExist(err) {
 		return []*T{}, nil
 	}
-	name := filepath.Base(path)
 	if err != nil {
-		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) {
-			err = pathErr.Err // drop the full path; the base name is enough
-		}
-		return nil, fmt.Errorf("%s: %w", name, err)
+		return nil, err
 	}
 	defer file.Close()
 
+	name := filepath.Base(path)
 	items := []*T{}
 	scanner := bufio.NewScanner(file)
 	// Large buffer for big JD content
@@ -47,30 +39,28 @@ func readJSONL[T any](path string, check func(*T) error) ([]*T, error) {
 		dec := json.NewDecoder(bytes.NewReader(line))
 		dec.DisallowUnknownFields()
 		var item T
-		if err := dec.Decode(&item); err != nil {
-			if m := unknownFieldRe.FindStringSubmatch(err.Error()); m != nil {
-				return nil, fmt.Errorf("%s line %d: unknown field %q. It was written by a different bragger version or edited by hand. Fix or remove that line.", name, n, m[1])
+		err := dec.Decode(&item)
+		if err == nil {
+			if _, tail := dec.Token(); tail != io.EOF {
+				err = errors.New("unexpected data after the JSON value")
 			}
-			var syntaxErr *json.SyntaxError
-			if errors.As(err, &syntaxErr) || errors.Is(err, io.ErrUnexpectedEOF) {
-				return nil, fmt.Errorf("%s line %d: invalid JSON (%v). Fix or remove that line; bragger will not read or save the file until then.", name, n, err)
-			}
-			return nil, fmt.Errorf("%s line %d: invalid value (%v). Fix or remove that line; bragger will not read or save the file until then.", name, n, err)
 		}
-		if _, err := dec.Token(); err != io.EOF {
-			return nil, fmt.Errorf("%s line %d: invalid JSON (unexpected data after the first value). Fix or remove that line; bragger will not read or save the file until then.", name, n)
+		if err == nil && check != nil {
+			err = check(&item)
 		}
-		if check != nil {
-			if err := check(&item); err != nil {
-				return nil, fmt.Errorf("%s line %d: %w", name, n, err)
-			}
+		if err != nil {
+			return nil, lineError(name, n, err)
 		}
 		items = append(items, &item)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("%s line %d: %w", name, n+1, err)
+		return nil, lineError(name, n+1, err)
 	}
 	return items, nil
+}
+
+func lineError(name string, n int, err error) error {
+	return fmt.Errorf("%s line %d: %w. Fix or remove that line; bragger will not read or save the file until then.", name, n, err)
 }
 
 // writeJSONL writes items to a temp file beside path and renames it over path,

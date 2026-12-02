@@ -49,7 +49,7 @@ brews:
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     directory: Formula
     homepage: "https://github.com/ewurch/bragger"
-    description: "Job application tracker and AI-powered resume generator"
+    description: "Job-search organizer: applications with a timeline and a candidate knowledge base, driven from the CLI or your AI agent"
     license: "MIT"
     install: |
       bin.install "bragger"

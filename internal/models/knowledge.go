@@ -3,7 +3,11 @@ package models
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"slices"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -15,149 +19,84 @@ const (
 	KBTypeContext KBEntryType = "context"
 )
 
-func (t KBEntryType) IsValid() bool {
-	return t == KBTypeProfile || t == KBTypeContext
+// FieldSpec describes the keys a profile category accepts. Every value is a
+// string, except the keys in Lists, which are lists of strings.
+type FieldSpec struct {
+	Required, Optional, Lists []string
 }
 
-// ProfileCategory defines the categories for structured profile data
-type ProfileCategory string
-
-const (
-	CategoryContact        ProfileCategory = "contact"
-	CategoryExperience     ProfileCategory = "experience"
-	CategoryEducation      ProfileCategory = "education"
-	CategorySkills         ProfileCategory = "skills"
-	CategoryCertifications ProfileCategory = "certifications"
-	CategoryLanguages      ProfileCategory = "languages"
-)
-
-var validProfileCategories = []ProfileCategory{
-	CategoryContact, CategoryExperience, CategoryEducation,
-	CategorySkills, CategoryCertifications, CategoryLanguages,
+// ProfileFields maps each profile category to its fields. A category outside
+// this map is a context category.
+var ProfileFields = map[string]FieldSpec{
+	"contact":        {Required: []string{"name", "email"}, Optional: []string{"phone", "location", "linkedin", "github", "website"}},
+	"experience":     {Required: []string{"company", "role", "start_date"}, Optional: []string{"end_date", "location", "description", "highlights"}, Lists: []string{"highlights"}},
+	"education":      {Required: []string{"institution", "degree"}, Optional: []string{"field", "start_date", "end_date", "gpa"}},
+	"skills":         {Optional: []string{"languages", "frameworks", "tools", "databases", "cloud", "other"}, Lists: []string{"languages", "frameworks", "tools", "databases", "cloud", "other"}},
+	"certifications": {Required: []string{"name"}, Optional: []string{"issuer", "date", "expiry_date", "credential_id"}},
+	"languages":      {Required: []string{"language"}, Optional: []string{"proficiency"}},
 }
 
-func (c ProfileCategory) IsValid() bool {
-	for _, valid := range validProfileCategories {
-		if c == valid {
-			return true
+// IsProfileCategory reports whether entries of this category hold structured data.
+func IsProfileCategory(category string) bool {
+	_, ok := ProfileFields[category]
+	return ok
+}
+
+// DecodeDataObject parses data as one JSON object, refusing anything else.
+func DecodeDataObject(data string) (map[string]any, error) {
+	var v any
+	if err := json.Unmarshal([]byte(data), &v); err != nil {
+		return nil, fmt.Errorf("invalid JSON: %v", err)
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("--data must be a JSON object")
+	}
+	return m, nil
+}
+
+// CheckProfileData parses data as a JSON object and checks it against the
+// category's field table.
+func CheckProfileData(category, data string) (map[string]any, error) {
+	spec, ok := ProfileFields[category]
+	if !ok {
+		return nil, fmt.Errorf("unknown category %q", category)
+	}
+	m, err := DecodeDataObject(data)
+	if err != nil {
+		return nil, err
+	}
+
+	allowed := append(append([]string{}, spec.Required...), spec.Optional...)
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if !slices.Contains(allowed, k) {
+			return nil, fmt.Errorf("unknown field %q for %s (allowed: %s)", k, category, strings.Join(allowed, ", "))
+		}
+		if slices.Contains(spec.Lists, k) {
+			list, ok := m[k].([]any)
+			if !ok {
+				return nil, fmt.Errorf("%s must be a list of strings", k)
+			}
+			for _, item := range list {
+				if _, ok := item.(string); !ok {
+					return nil, fmt.Errorf("%s must be a list of strings", k)
+				}
+			}
+		} else if _, ok := m[k].(string); !ok {
+			return nil, fmt.Errorf("%s must be a string", k)
 		}
 	}
-	return false
-}
-
-// ContactData holds candidate contact information
-type ContactData struct {
-	Name     string `json:"name"`
-	Email    string `json:"email"`
-	Phone    string `json:"phone,omitempty"`
-	Location string `json:"location,omitempty"`
-	LinkedIn string `json:"linkedin,omitempty"`
-	GitHub   string `json:"github,omitempty"`
-	Website  string `json:"website,omitempty"`
-}
-
-func (c *ContactData) Validate() error {
-	if c.Name == "" {
-		return fmt.Errorf("name is required")
+	for _, k := range spec.Required {
+		if v, _ := m[k].(string); v == "" {
+			return nil, fmt.Errorf("%s is required", k)
+		}
 	}
-	if c.Email == "" {
-		return fmt.Errorf("email is required")
-	}
-	return nil
-}
-
-// ExperienceEntry holds a single work experience entry
-type ExperienceEntry struct {
-	Company     string   `json:"company"`
-	Role        string   `json:"role"`
-	StartDate   string   `json:"start_date"`         // YYYY-MM format
-	EndDate     string   `json:"end_date,omitempty"` // YYYY-MM or "present"
-	Location    string   `json:"location,omitempty"`
-	Description string   `json:"description,omitempty"`
-	Highlights  []string `json:"highlights,omitempty"`
-}
-
-func (e *ExperienceEntry) Validate() error {
-	if e.Company == "" {
-		return fmt.Errorf("company is required")
-	}
-	if e.Role == "" {
-		return fmt.Errorf("role is required")
-	}
-	if e.StartDate == "" {
-		return fmt.Errorf("start_date is required")
-	}
-	return nil
-}
-
-// EducationEntry holds a single education entry
-type EducationEntry struct {
-	Institution string `json:"institution"`
-	Degree      string `json:"degree"`
-	Field       string `json:"field,omitempty"`
-	StartDate   string `json:"start_date,omitempty"`
-	EndDate     string `json:"end_date,omitempty"`
-	GPA         string `json:"gpa,omitempty"`
-}
-
-func (e *EducationEntry) Validate() error {
-	if e.Institution == "" {
-		return fmt.Errorf("institution is required")
-	}
-	if e.Degree == "" {
-		return fmt.Errorf("degree is required")
-	}
-	return nil
-}
-
-// SkillsData holds categorized skills
-type SkillsData struct {
-	Languages  []string `json:"languages,omitempty"` // Programming languages
-	Frameworks []string `json:"frameworks,omitempty"`
-	Tools      []string `json:"tools,omitempty"`
-	Databases  []string `json:"databases,omitempty"`
-	Cloud      []string `json:"cloud,omitempty"`
-	Other      []string `json:"other,omitempty"`
-}
-
-func (s *SkillsData) Validate() error {
-	// Skills can be partially filled, no required fields
-	return nil
-}
-
-func (s *SkillsData) IsEmpty() bool {
-	return len(s.Languages) == 0 && len(s.Frameworks) == 0 &&
-		len(s.Tools) == 0 && len(s.Databases) == 0 &&
-		len(s.Cloud) == 0 && len(s.Other) == 0
-}
-
-// CertificationEntry holds a single certification
-type CertificationEntry struct {
-	Name         string `json:"name"`
-	Issuer       string `json:"issuer,omitempty"`
-	Date         string `json:"date,omitempty"`        // YYYY-MM format
-	ExpiryDate   string `json:"expiry_date,omitempty"` // YYYY-MM format
-	CredentialID string `json:"credential_id,omitempty"`
-}
-
-func (c *CertificationEntry) Validate() error {
-	if c.Name == "" {
-		return fmt.Errorf("certification name is required")
-	}
-	return nil
-}
-
-// LanguageEntry holds spoken/written language proficiency
-type LanguageEntry struct {
-	Language    string `json:"language"`
-	Proficiency string `json:"proficiency,omitempty"` // e.g., "native", "fluent", "intermediate", "basic"
-}
-
-func (l *LanguageEntry) Validate() error {
-	if l.Language == "" {
-		return fmt.Errorf("language is required")
-	}
-	return nil
+	return m, nil
 }
 
 // KBEntry is the unified wrapper for all knowledge base entries
@@ -165,9 +104,9 @@ type KBEntry struct {
 	ID        string      `json:"id"`
 	Type      KBEntryType `json:"type"`
 	Category  string      `json:"category"`
-	Data      any         `json:"data,omitempty"`    // For profile entries (typed struct)
+	Data      any         `json:"data,omitempty"`    // For profile entries (fields per ProfileFields)
 	Content   string      `json:"content,omitempty"` // For context entries (free text)
-	Source    string      `json:"source,omitempty"`  // "cv-import", "user", "app-xxx"
+	Source    string      `json:"source,omitempty"`  // Where the fact came from (free text)
 	CreatedAt time.Time   `json:"created_at"`
 	UpdatedAt time.Time   `json:"updated_at"`
 }
@@ -180,12 +119,12 @@ func GenerateKBID() string {
 }
 
 // NewProfileEntry creates a new profile KB entry
-func NewProfileEntry(category ProfileCategory, data any, source string) *KBEntry {
+func NewProfileEntry(category string, data map[string]any, source string) *KBEntry {
 	now := time.Now()
 	return &KBEntry{
 		ID:        GenerateKBID(),
 		Type:      KBTypeProfile,
-		Category:  string(category),
+		Category:  category,
 		Data:      data,
 		Source:    source,
 		CreatedAt: now,
@@ -205,33 +144,4 @@ func NewContextEntry(category string, content string, source string) *KBEntry {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-}
-
-// Validate checks if the KB entry is valid
-func (e *KBEntry) Validate() error {
-	if !e.Type.IsValid() {
-		return fmt.Errorf("invalid entry type: %s", e.Type)
-	}
-
-	if e.Category == "" {
-		return fmt.Errorf("category is required")
-	}
-
-	if e.Type == KBTypeProfile {
-		cat := ProfileCategory(e.Category)
-		if !cat.IsValid() {
-			return fmt.Errorf("invalid profile category: %s", e.Category)
-		}
-		if e.Data == nil {
-			return fmt.Errorf("data is required for profile entries")
-		}
-	}
-
-	if e.Type == KBTypeContext {
-		if e.Content == "" {
-			return fmt.Errorf("content is required for context entries")
-		}
-	}
-
-	return nil
 }
