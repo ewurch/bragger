@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -807,11 +808,54 @@ func requireCurrentWorkspace() {
 	if err != nil {
 		return
 	}
-	old := strings.TrimSpace(string(versionBytes))
-	if old != templates.Version {
-		fmt.Fprintf(os.Stderr,
-			"This workspace was set up by bragger v%s; this is v%s. Run 'bragger upgrade' first: it updates the agent skills and AGENTS.md and moves notes into each application's timeline (applications.jsonl is backed up first).\n",
-			old, templates.Version)
-		os.Exit(1)
+	ws := strings.TrimSpace(string(versionBytes))
+	if ws == templates.Version {
+		return
 	}
+	if workspaceIsNewer(ws) {
+		exitWorkspaceNewer(ws)
+	}
+	fmt.Fprintf(os.Stderr,
+		"This workspace was set up by bragger v%s; this is v%s. Run 'bragger upgrade' first: it updates the agent skills and AGENTS.md and moves notes into each application's timeline (applications.jsonl is backed up first).\n",
+		ws, templates.Version)
+	os.Exit(1)
+}
+
+func exitWorkspaceNewer(ws string) {
+	fmt.Fprintf(os.Stderr,
+		"This workspace was set up by bragger v%s, which is newer than this bragger (v%s). Install bragger v%s or newer.\n",
+		ws, templates.Version, ws)
+	os.Exit(1)
+}
+
+// workspaceIsNewer reports whether ws is a higher major.minor.patch than this
+// binary. An unparsable version counts as older.
+func workspaceIsNewer(ws string) bool {
+	w, ok := parseVersion(ws)
+	if !ok {
+		return false
+	}
+	b, _ := parseVersion(templates.Version)
+	for i := range w {
+		if w[i] != b[i] {
+			return w[i] > b[i]
+		}
+	}
+	return false
+}
+
+func parseVersion(v string) ([3]int, bool) {
+	var out [3]int
+	parts := strings.Split(strings.TrimPrefix(v, "v"), ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
 }

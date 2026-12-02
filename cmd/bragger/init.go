@@ -203,9 +203,12 @@ func cmdUpgrade() {
 		currentVersion = strings.TrimSpace(string(versionBytes))
 	}
 
+	if workspaceIsNewer(currentVersion) {
+		exitWorkspaceNewer(currentVersion)
+	}
+
 	backupDir := filepath.Join(bragDir, "backup", currentVersion)
-	backupPath := filepath.Join(backupDir, "applications.jsonl")
-	migrated, err := storage.New("").MigrateToTimeline(backupPath)
+	migrated, backupPath, err := storage.New("").MigrateToTimeline(filepath.Join(backupDir, "applications.jsonl"))
 	if err != nil {
 		fmt.Printf("Error migrating applications.jsonl (left unchanged): %v\n", err)
 		os.Exit(1)

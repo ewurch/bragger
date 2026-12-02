@@ -1457,3 +1457,22 @@ func TestCLIUpgradeMigratesWhenVersionCurrent(t *testing.T) {
 		t.Errorf("unexpected output: %s", output)
 	}
 }
+
+func TestCLINewerWorkspaceRefused(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeWorkspace(t, workDir, "0.10.0", legacyWorkspaceJSONL)
+
+	for _, cmd := range []string{"list", "upgrade"} {
+		output, err := runApp(t, workDir, cmd)
+		if err == nil || !strings.Contains(output, "newer than this bragger") || !strings.Contains(output, "Install bragger v0.10.0 or newer.") {
+			t.Errorf("%s should be refused as newer, err=%v output=%s", cmd, err, output)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(workDir, "applications.jsonl")); string(got) != legacyWorkspaceJSONL {
+		t.Error("applications.jsonl was modified")
+	}
+	if v, _ := os.ReadFile(filepath.Join(workDir, ".bragger", "version")); string(v) != "0.10.0" {
+		t.Errorf("version file changed to %q", v)
+	}
+}

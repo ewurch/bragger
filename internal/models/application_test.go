@@ -201,3 +201,12 @@ func TestMigrateLegacyNothingToDo(t *testing.T) {
 		t.Errorf("expected no change, history %+v", app.History)
 	}
 }
+
+func TestMigrateLegacyPreservesText(t *testing.T) {
+	text := "line one\nsaid \"great\" — ok ✓"
+	app := &Application{ID: "app-1", Status: StatusApplied, Notes: text, UpdatedAt: time.Now()}
+	app.MigrateLegacy()
+	if len(app.History) != 1 || app.History[0].Note != text {
+		t.Errorf("history = %+v, want note %q", app.History, text)
+	}
+}

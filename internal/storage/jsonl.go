@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -27,12 +28,13 @@ func (s *Storage) Load() ([]*models.Application, error) {
 
 // MigrateToTimeline moves v0.4 records (notes field, statuses without
 // history) into the timeline. When anything changes it first copies the
-// original file to backupPath, and writes nothing if that copy fails. It
-// returns the number of records changed.
-func (s *Storage) MigrateToTimeline(backupPath string) (int, error) {
+// original file to backupPath (never overwriting: if that name is taken it
+// uses backupPath.1, .2, ...), and writes nothing if that copy fails. It
+// returns the number of records changed and the backup path actually used.
+func (s *Storage) MigrateToTimeline(backupPath string) (int, string, error) {
 	apps, err := readJSONL[models.Application](s.filePath, nil)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	changed := 0
 	for _, app := range apps {
@@ -41,22 +43,48 @@ func (s *Storage) MigrateToTimeline(backupPath string) (int, error) {
 		}
 	}
 	if changed == 0 {
-		return 0, nil
+		return 0, "", nil
 	}
 	original, err := os.ReadFile(s.filePath)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(backupPath), 0755); err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	if err := os.WriteFile(backupPath, original, 0644); err != nil {
-		return 0, err
+	used, err := writeNewFile(backupPath, original)
+	if err != nil {
+		return 0, "", err
 	}
 	if err := writeJSONL(s.filePath, apps); err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return changed, nil
+	return changed, used, nil
+}
+
+// writeNewFile writes data to path, or to path.1, path.2, ... when the name
+// is taken, and returns the name it used. It never overwrites a file.
+func writeNewFile(path string, data []byte) (string, error) {
+	name := path
+	for n := 1; ; n++ {
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+		if os.IsExist(err) {
+			name = fmt.Sprintf("%s.%d", path, n)
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, werr := f.Write(data)
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			os.Remove(name)
+			return "", werr
+		}
+		return name, nil
+	}
 }
 
 func (s *Storage) Save(apps []*models.Application) error {

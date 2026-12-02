@@ -259,7 +259,7 @@ func TestMigrateToTimelineBackup(t *testing.T) {
 	os.WriteFile(path, []byte(legacyLines), 0644)
 	backup := filepath.Join(filepath.Dir(path), "bk", "0.4.0", "applications.jsonl")
 
-	n, err := store.MigrateToTimeline(backup)
+	n, _, err := store.MigrateToTimeline(backup)
 	if err != nil || n != 2 {
 		t.Fatalf("got %d, %v; want 2, nil", n, err)
 	}
@@ -284,14 +284,14 @@ func TestMigrateToTimelineNoop(t *testing.T) {
 	defer cleanup()
 	os.WriteFile(path, []byte(legacyLines), 0644)
 	dir := filepath.Dir(path)
-	if _, err := store.MigrateToTimeline(filepath.Join(dir, "first.jsonl")); err != nil {
+	if _, _, err := store.MigrateToTimeline(filepath.Join(dir, "first.jsonl")); err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(path, old, old)
 
 	backup := filepath.Join(dir, "second", "applications.jsonl")
-	n, err := store.MigrateToTimeline(backup)
+	n, _, err := store.MigrateToTimeline(backup)
 	if err != nil || n != 0 {
 		t.Fatalf("got %d, %v; want 0, nil", n, err)
 	}
@@ -311,11 +311,34 @@ func TestMigrateToTimelineBackupFailureLeavesFile(t *testing.T) {
 	blocker := filepath.Join(filepath.Dir(path), "blocker")
 	os.WriteFile(blocker, []byte("x"), 0644)
 
-	if _, err := store.MigrateToTimeline(filepath.Join(blocker, "applications.jsonl")); err == nil {
+	if _, _, err := store.MigrateToTimeline(filepath.Join(blocker, "applications.jsonl")); err == nil {
 		t.Fatal("expected an error")
 	}
 	got, _ := os.ReadFile(path)
 	if string(got) != legacyLines {
 		t.Error("applications.jsonl was modified")
+	}
+}
+
+func TestMigrateToTimelineKeepsExistingBackup(t *testing.T) {
+	store, path, cleanup := setupTestStorage(t)
+	defer cleanup()
+	os.WriteFile(path, []byte(legacyLines), 0644)
+	backup := filepath.Join(filepath.Dir(path), "bk", "applications.jsonl")
+	os.MkdirAll(filepath.Dir(backup), 0755)
+	os.WriteFile(backup, []byte("older backup"), 0644)
+
+	n, used, err := store.MigrateToTimeline(backup)
+	if err != nil || n != 2 {
+		t.Fatalf("got %d, %v; want 2, nil", n, err)
+	}
+	if used == backup {
+		t.Fatal("existing backup was reused")
+	}
+	if got, _ := os.ReadFile(backup); string(got) != "older backup" {
+		t.Errorf("existing backup changed: %q", got)
+	}
+	if got, _ := os.ReadFile(used); string(got) != legacyLines {
+		t.Errorf("new backup differs from original")
 	}
 }
