@@ -206,26 +206,6 @@ func TestAutoCloseZeroUpdatedAt(t *testing.T) {
 	}
 }
 
-func TestQuietDays(t *testing.T) {
-	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	day := 24 * time.Hour
-	tests := []struct {
-		status Status
-		age    time.Duration
-		want   int
-	}{
-		{StatusInterviewing, 45 * day, 45},
-		{StatusInterviewing, 10 * day, 0},
-		{StatusApplied, 45 * day, 0},
-	}
-	for _, tt := range tests {
-		a := &Application{Status: tt.status, UpdatedAt: now.Add(-tt.age)}
-		if got := a.QuietDays(now); got != tt.want {
-			t.Errorf("%s at %v: QuietDays = %d, want %d", tt.status, tt.age, got, tt.want)
-		}
-	}
-}
-
 func TestStatusIsValidNew(t *testing.T) {
 	for _, s := range []Status{"withdrawn", "no-response"} {
 		if !s.IsValid() {

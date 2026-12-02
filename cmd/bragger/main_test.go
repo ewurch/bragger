@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -537,34 +539,18 @@ func TestCLIHelp(t *testing.T) {
 		t.Fatalf("command failed: %v\nOutput: %s", err, output)
 	}
 
-	// Check that new flags are documented
-	expectedFlags := []string{
-		"--company",
-		"--role",
-		"--status",
-		"--date",
-		"--jd-url",
-		"--jd-content",
-		"--jd-file",
-		"--company-url",
-		"--resume-path",
-		"--notes",
-	}
-
-	for _, flag := range expectedFlags {
-		if !strings.Contains(output, flag) {
-			t.Errorf("expected help to contain %q, got: %s", flag, output)
+	for _, cmd := range strings.Fields("init add list show update remove stats kb version help") {
+		if !strings.Contains(output, cmd) {
+			t.Errorf("expected help to contain %q, got: %s", cmd, output)
 		}
 	}
-
-	// Check that update command examples are documented
-	if !strings.Contains(output, "update app-a1b2c3d4 --status") {
-		t.Errorf("expected update flag example in help, got: %s", output)
+	for _, gone := range []string{"note <id>", "upgrade", "interactive"} {
+		if strings.Contains(output, gone) {
+			t.Errorf("help should not contain %q, got: %s", gone, output)
+		}
 	}
-
-	// Check that kb command is documented
-	if !strings.Contains(output, "kb <subcommand>") {
-		t.Errorf("expected kb command in help, got: %s", output)
+	if want := "applied, interviewing, rejected, offer, withdrawn, no-response"; !strings.Contains(output, want) {
+		t.Errorf("expected help to list statuses %q, got: %s", want, output)
 	}
 }
 
@@ -1136,8 +1122,8 @@ func TestCLIJSONEmpty(t *testing.T) {
 	if st["total"] != float64(0) || st["response_rate"] != float64(0) {
 		t.Errorf("unexpected empty stats: %v", st)
 	}
-	if m, ok := st["by_month"].(map[string]any); !ok || len(m) != 0 {
-		t.Errorf("by_month should be an empty object, got %v", st["by_month"])
+	if _, ok := st["by_month"]; ok {
+		t.Errorf("stats --json should not have by_month: %v", st)
 	}
 }
 
@@ -1224,6 +1210,45 @@ func TestCLIStatsJSON(t *testing.T) {
 	if st.Total != 2 || st.ByStatus["interviewing"] != 1 || st.ByStatus["offer"] != 0 || st.ResponseRate != 50 {
 		t.Errorf("unexpected stats: %+v", st)
 	}
+	var raw map[string]json.RawMessage
+	mustJSON(t, stdout, &raw)
+	if _, ok := raw["by_month"]; ok {
+		t.Errorf("stats --json should not have by_month: %s", stdout)
+	}
+	for _, key := range []string{"total", "by_status", "response_rate", "interview_rate", "offer_rate"} {
+		if _, ok := raw[key]; !ok {
+			t.Errorf("stats --json missing %q: %s", key, stdout)
+		}
+	}
+}
+
+func TestCLIStatsText(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	runApp(t, workDir, "add", "--company", "Acme", "--role", "Engineer", "--date", "2026-01-15")
+	runApp(t, workDir, "add", "--company", "Globex", "--role", "Engineer", "--status", "rejected", "--date", "2026-02-15")
+
+	out, err := runApp(t, workDir, "stats")
+	if err != nil {
+		t.Fatalf("stats failed: %v\n%s", err, out)
+	}
+	for _, want := range []string{"Total: 2", "Response rate"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stats missing %q:\n%s", want, out)
+		}
+	}
+	for _, status := range []string{"applied", "rejected"} {
+		if !regexp.MustCompile(status + `:\s+1\b`).MatchString(out) {
+			t.Errorf("stats missing a count of 1 for %s:\n%s", status, out)
+		}
+	}
+	if strings.Contains(out, "█") {
+		t.Errorf("stats should not draw bars:\n%s", out)
+	}
+	if regexp.MustCompile(`20\d\d-\d\d`).MatchString(out) {
+		t.Errorf("stats should not list months:\n%s", out)
+	}
 }
 
 func TestCLIKBShowJSON(t *testing.T) {
@@ -1263,32 +1288,6 @@ func addTimelineApp(t *testing.T, workDir string, extra ...string) string {
 		t.Fatalf("add failed: %v\n%s", err, out)
 	}
 	return extractAppID(out)
-}
-
-func TestCLINoteAppends(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
-	id := addTimelineApp(t, workDir)
-
-	if out, err := runApp(t, workDir, "note", id, "First"); err != nil || !strings.Contains(out, "Note added to "+id+".") {
-		t.Fatalf("note failed: %v\n%s", err, out)
-	}
-	if out, err := runApp(t, workDir, "note", id, "Second", "words", "here"); err != nil {
-		t.Fatalf("note failed: %v\n%s", err, out)
-	}
-	if out, err := runApp(t, workDir, "note", id); err == nil {
-		t.Errorf("empty note should fail, got: %s", out)
-	}
-
-	out, err := runApp(t, workDir, "show", id)
-	if err != nil {
-		t.Fatalf("show failed: %v\n%s", err, out)
-	}
-	first := strings.Index(out, "note: First")
-	second := strings.Index(out, "note: Second words here")
-	if !strings.Contains(out, "Timeline:") || first < 0 || second < first {
-		t.Errorf("timeline wrong:\n%s", out)
-	}
 }
 
 func TestCLINotesFlagAppends(t *testing.T) {
@@ -1410,8 +1409,8 @@ func TestCLIAutoClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list failed: %v", err)
 	}
-	if !strings.Contains(out, "interviewing (quiet 45d)") {
-		t.Errorf("list missing quiet marker:\n%s", out)
+	if strings.Contains(out, "(quiet") {
+		t.Errorf("list should not show a quiet marker:\n%s", out)
 	}
 	if strings.Contains(stderr, "Closed") {
 		t.Errorf("second list repeated the notice:\n%s", stderr)
@@ -1485,41 +1484,12 @@ func TestCLIAutoCloseSkipsTargetApplication(t *testing.T) {
 	}
 }
 
-func TestCLIAutoCloseSkipsNoteTarget(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
-	writeRawApps(t, workDir, quietAppLine("app-aaaa0001", "Acme", 40))
-
-	_, stderr, err := runAppSplit(t, workDir, "note", "app-aaaa0001", "- called the recruiter")
-	if err != nil {
-		t.Fatalf("note failed: %v\n%s", err, stderr)
-	}
-	if strings.Contains(stderr, "Closed") {
-		t.Errorf("target was auto-closed:\n%s", stderr)
-	}
-	out, _ := runApp(t, workDir, "show", "app-aaaa0001")
-	if !strings.Contains(out, "note: - called the recruiter") {
-		t.Errorf("note missing:\n%s", out)
-	}
-}
-
-func TestCLINoteUsage(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
-	for _, args := range [][]string{{"note"}, {"note", "-x", "text"}, {"note", "app-aaaa0001"}} {
-		out, err := runApp(t, workDir, args...)
-		if err == nil || !strings.Contains(out, "Usage: bragger note") {
-			t.Errorf("%v: err=%v output=%s", args, err, out)
-		}
-	}
-}
-
 func TestCLIShowIndentsMultilineNote(t *testing.T) {
 	workDir, cleanup := setupIntegrationTest(t)
 	defer cleanup()
 	id := addTimelineApp(t, workDir)
-	if out, err := runApp(t, workDir, "note", id, "first line\nsecond line"); err != nil {
-		t.Fatalf("note failed: %v\n%s", err, out)
+	if out, err := runApp(t, workDir, "update", id, "--notes", "first line\nsecond line"); err != nil {
+		t.Fatalf("update failed: %v\n%s", err, out)
 	}
 	out, _ := runApp(t, workDir, "show", id)
 	var lines []string
@@ -1636,5 +1606,83 @@ func TestCLIVersion(t *testing.T) {
 	out, err := runApp(t, workDir, "version")
 	if err != nil || out != "bragger v"+templates.Version+"\n" {
 		t.Errorf("err=%v output=%q", err, out)
+	}
+}
+
+func TestCLIAddRequiresCompanyAndRole(t *testing.T) {
+	for _, args := range [][]string{{"add"}, {"add", "--company", "Acme"}, {"add", "--role", "Engineer"}} {
+		workDir, cleanup := setupIntegrationTest(t)
+		cmd := exec.Command(binaryPath, args...)
+		cmd.Dir = workDir
+		cmd.Stdin = strings.NewReader("Acme\nEngineer\n")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			t.Errorf("%v: want exit 1, got %v", args, err)
+		}
+		if !strings.Contains(stderr.String(), "--company") || !strings.Contains(stderr.String(), "--role") {
+			t.Errorf("%v: stderr should name --company and --role:\n%s", args, stderr.String())
+		}
+		data, _ := os.ReadFile(filepath.Join(workDir, "applications.jsonl"))
+		if len(data) != 0 {
+			t.Errorf("%v: no application should be created, file has: %s", args, data)
+		}
+		cleanup()
+	}
+}
+
+func TestCLIUpdateNoFlagsPrintsUsage(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir)
+	path := filepath.Join(workDir, "applications.jsonl")
+	before, _ := os.ReadFile(path)
+
+	_, stderr, err := runAppSplit(t, workDir, "update", id)
+	if err == nil {
+		t.Fatal("update without flags should fail")
+	}
+	if !strings.Contains(stderr, "Usage: bragger update <id> [flags]") {
+		t.Errorf("stderr should print usage:\n%s", stderr)
+	}
+	after, _ := os.ReadFile(path)
+	if !bytes.Equal(before, after) {
+		t.Errorf("file changed:\n%s\n%s", before, after)
+	}
+}
+
+func TestCLINoteCommandGone(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	out, err := runApp(t, workDir, "note", "app-aaaa0001", "hi")
+	if err == nil || !strings.Contains(out, "Unknown command: note") {
+		t.Errorf("err=%v output=%s", err, out)
+	}
+}
+
+func TestCLIUpdateNotesSkipsAutoClose(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeRawApps(t, workDir, quietAppLine("app-aaaa0001", "Acme", 45), quietAppLine("app-aaaa0002", "Globex", 45))
+
+	_, stderr, err := runAppSplit(t, workDir, "update", "app-aaaa0001", "--notes", "late reply")
+	if err != nil {
+		t.Fatalf("update failed: %v\n%s", err, stderr)
+	}
+	if !strings.Contains(stderr, "Closed 1 application as no-response (no change in 30+ days): app-aaaa0002") || strings.Contains(stderr, "app-aaaa0001") {
+		t.Errorf("only the second app should close:\n%s", stderr)
+	}
+	stdout, _, _ := runAppSplit(t, workDir, "show", "app-aaaa0001", "--json")
+	var app models.Application
+	mustJSON(t, stdout, &app)
+	if len(app.History) == 0 || app.History[len(app.History)-1].Note == "" {
+		t.Errorf("history should end with a note event: %+v", app.History)
+	}
+	for _, ev := range app.History {
+		if ev.Status == models.StatusNoResponse {
+			t.Errorf("first app has a no-response event: %+v", app.History)
+		}
 	}
 }

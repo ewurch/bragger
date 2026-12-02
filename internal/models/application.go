@@ -160,16 +160,3 @@ func AutoClose(apps []*Application, now time.Time) []*Application {
 	}
 	return closed
 }
-
-// QuietDays is the whole days since the last change of an interviewing
-// application that has been quiet for QuietAfter or more, and 0 otherwise.
-func (a *Application) QuietDays(now time.Time) int {
-	if a.Status != StatusInterviewing {
-		return 0
-	}
-	last, ok := a.lastChange()
-	if !ok || now.Sub(last) < QuietAfter {
-		return 0
-	}
-	return int(now.Sub(last) / (24 * time.Hour))
-}
