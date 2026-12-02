@@ -120,17 +120,25 @@ func (a *Application) timelineStatus() Status {
 
 // MigrateLegacy moves a v0.4 record into the timeline: its notes become a
 // note event and a status the timeline lacks becomes a status event, both
-// stamped with UpdatedAt, which stays as it was. It reports whether anything
-// changed.
+// stamped with lastChange (UpdatedAt when nothing better is known). An empty
+// status becomes applied. It reports whether anything changed.
 func (a *Application) MigrateLegacy() bool {
+	at := a.UpdatedAt
+	if t, ok := a.lastChange(); ok {
+		at = t
+	}
 	changed := false
+	if a.Status == "" {
+		a.Status = StatusApplied
+		changed = true
+	}
 	if a.Notes != "" {
-		a.AddNote(a.Notes, a.UpdatedAt)
+		a.AddNote(a.Notes, at)
 		a.Notes = ""
 		changed = true
 	}
 	if last := a.timelineStatus(); a.Status != last {
-		a.History = append(a.History, Event{At: a.UpdatedAt, Status: a.Status})
+		a.History = append(a.History, Event{At: at, Status: a.Status})
 		changed = true
 	}
 	return changed

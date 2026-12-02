@@ -42,6 +42,11 @@ func (s *Storage) MigrateToTimeline(backupPath string) (int, string, error) {
 			changed++
 		}
 	}
+	for _, app := range apps {
+		if problem := migrationProblem(app); problem != "" {
+			return 0, "", fmt.Errorf("applications.jsonl: %s: %s. Fix that line by hand, then run 'bragger upgrade' again; nothing was changed.", app.ID, problem)
+		}
+	}
 	if changed == 0 {
 		return 0, "", nil
 	}
@@ -60,6 +65,23 @@ func (s *Storage) MigrateToTimeline(backupPath string) (int, string, error) {
 		return 0, "", err
 	}
 	return changed, used, nil
+}
+
+// migrationProblem describes why a migrated record would be refused on the
+// next load, or returns "" when it is fine.
+func migrationProblem(app *models.Application) string {
+	if err := app.Validate(); err != nil {
+		return err.Error()
+	}
+	if !app.Status.IsValid() {
+		return fmt.Sprintf("unknown status %q", app.Status)
+	}
+	for _, e := range app.History {
+		if e.Status != "" && !e.Status.IsValid() {
+			return fmt.Sprintf("unknown status %q", e.Status)
+		}
+	}
+	return ""
 }
 
 // writeNewFile writes data to path, or to path.1, path.2, ... when the name

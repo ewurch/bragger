@@ -294,3 +294,29 @@ func TestStatusIsValidNew(t *testing.T) {
 		t.Error("ghosted should be invalid")
 	}
 }
+
+func TestMigrateLegacyEmptyStatusBecomesApplied(t *testing.T) {
+	app := &Application{ID: "app-1", UpdatedAt: time.Now()}
+	if !app.MigrateLegacy() {
+		t.Fatal("expected a change")
+	}
+	if app.Status != StatusApplied {
+		t.Errorf("status = %q, want applied", app.Status)
+	}
+	for _, e := range app.History {
+		if e.Status == "" && e.Note == "" {
+			t.Errorf("empty event appended: %+v", e)
+		}
+	}
+	if err := app.Validate(); err != nil {
+		t.Errorf("Validate: %v", err)
+	}
+}
+
+func TestMigrateLegacyStampsWithLastChange(t *testing.T) {
+	app := &Application{ID: "app-1", Status: StatusApplied, DateApplied: "2025-03-10", Notes: "Referral"}
+	app.MigrateLegacy()
+	if len(app.History) != 1 || app.History[0].At.Format("2006-01-02") != "2025-03-10" {
+		t.Errorf("history = %+v, want note dated 2025-03-10", app.History)
+	}
+}

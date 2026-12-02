@@ -342,3 +342,23 @@ func TestMigrateToTimelineKeepsExistingBackup(t *testing.T) {
 		t.Errorf("new backup differs from original")
 	}
 }
+
+func TestMigrateToTimelineRefusesInvalidStatus(t *testing.T) {
+	store, path, cleanup := setupTestStorage(t)
+	defer cleanup()
+	content := legacyLines + `{"id":"app-aaaa0004","company":"Globex","role":"Dev","status":"phone-screen","date_applied":"2026-01-06","created_at":"2026-01-06T09:00:00Z","updated_at":"2026-01-07T09:00:00Z"}` + "\n"
+	os.WriteFile(path, []byte(content), 0644)
+	backup := filepath.Join(filepath.Dir(path), "bk", "applications.jsonl")
+
+	_, _, err := store.MigrateToTimeline(backup)
+	want := `applications.jsonl: app-aaaa0004: unknown status "phone-screen". Fix that line by hand, then run 'bragger upgrade' again; nothing was changed.`
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if got, _ := os.ReadFile(path); string(got) != content {
+		t.Error("applications.jsonl was modified")
+	}
+	if _, err := os.Stat(filepath.Dir(backup)); !os.IsNotExist(err) {
+		t.Error("backup should not exist")
+	}
+}

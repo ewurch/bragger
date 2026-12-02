@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ewurch/bragger/internal/models"
+	"github.com/ewurch/bragger/templates"
 	"time"
 )
 
@@ -1417,7 +1418,7 @@ func TestCLIUpgradeMigrates(t *testing.T) {
 	if got, _ := os.ReadFile(backup); string(got) != legacyWorkspaceJSONL {
 		t.Errorf("backup differs from original")
 	}
-	if v, _ := os.ReadFile(filepath.Join(workDir, ".bragger", "version")); string(v) != "0.5.0" {
+	if v, _ := os.ReadFile(filepath.Join(workDir, ".bragger", "version")); string(v) != templates.Version {
 		t.Errorf("version = %q", v)
 	}
 
@@ -1447,13 +1448,13 @@ func TestCLIUpgradeMigrates(t *testing.T) {
 func TestCLIUpgradeMigratesWhenVersionCurrent(t *testing.T) {
 	workDir, cleanup := setupIntegrationTest(t)
 	defer cleanup()
-	writeWorkspace(t, workDir, "0.5.0", legacyWorkspaceJSONL)
+	writeWorkspace(t, workDir, templates.Version, legacyWorkspaceJSONL)
 
 	output, err := runApp(t, workDir, "upgrade")
 	if err != nil {
 		t.Fatalf("upgrade failed: %v\n%s", err, output)
 	}
-	if !strings.Contains(output, "2 application(s)") || !strings.Contains(output, "already at version 0.5.0") {
+	if !strings.Contains(output, "2 application(s)") || !strings.Contains(output, "already at version "+templates.Version) {
 		t.Errorf("unexpected output: %s", output)
 	}
 }
@@ -1562,5 +1563,23 @@ func TestCLIInvalidStatusListsAll(t *testing.T) {
 		if !strings.Contains(out, string(s)) {
 			t.Errorf("output missing status %q:\n%s", s, out)
 		}
+	}
+}
+
+func TestCLIUpgradeRefusesInvalidStatus(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	bad := `{"id":"app-cccc0001","company":"Acme","role":"Dev","status":"phone-screen","date_applied":"2026-01-02","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-01-02T09:00:00Z"}` + "\n"
+	writeWorkspace(t, workDir, "0.4.0", bad)
+
+	output, err := runApp(t, workDir, "upgrade")
+	if err == nil || !strings.Contains(output, `unknown status "phone-screen"`) {
+		t.Fatalf("upgrade should fail, err=%v output=%s", err, output)
+	}
+	if v, _ := os.ReadFile(filepath.Join(workDir, ".bragger", "version")); string(v) != "0.4.0" {
+		t.Errorf("version = %q, want 0.4.0", v)
+	}
+	if got, _ := os.ReadFile(filepath.Join(workDir, "applications.jsonl")); string(got) != bad {
+		t.Error("applications.jsonl was modified")
 	}
 }
