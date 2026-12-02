@@ -1368,116 +1368,6 @@ func TestCLIUpdateBadJDFileWritesNothing(t *testing.T) {
 	}
 }
 
-const legacyWorkspaceJSONL = `{"id":"app-bbbb0001","company":"Acme","role":"Dev","status":"interviewing","date_applied":"2026-01-02","notes":"Referral\nsaid \"great\" — ok ✓","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-02-03T10:00:00Z"}
-{"id":"app-bbbb0002","company":"Beta","role":"Dev","status":"applied","date_applied":"2026-01-05","created_at":"2026-01-05T09:00:00Z","updated_at":"2026-01-05T09:00:00Z"}
-{"id":"app-bbbb0003","company":"Gamma","role":"Dev","status":"rejected","date_applied":"2026-01-06","created_at":"2026-01-06T09:00:00Z","updated_at":"2026-01-07T09:00:00Z"}
-`
-
-func writeWorkspace(t *testing.T, dir, version, appsJSONL string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Join(dir, ".bragger"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, ".bragger", "version"), []byte(version), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "applications.jsonl"), []byte(appsJSONL), 0644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestCLIVersionGate(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
-	writeWorkspace(t, workDir, "0.4.0", "")
-
-	output, err := runApp(t, workDir, "list")
-	if err == nil || !strings.Contains(output, "Run 'bragger upgrade' first") {
-		t.Errorf("list should be refused, err=%v output=%s", err, output)
-	}
-	for _, cmd := range []string{"version", "help"} {
-		if output, err := runApp(t, workDir, cmd); err != nil {
-			t.Errorf("%s failed: %v\n%s", cmd, err, output)
-		}
-	}
-}
-
-func TestCLIUpgradeMigrates(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
-	writeWorkspace(t, workDir, "0.4.0", legacyWorkspaceJSONL)
-
-	output, err := runApp(t, workDir, "upgrade")
-	if err != nil {
-		t.Fatalf("upgrade failed: %v\n%s", err, output)
-	}
-	backup := filepath.Join(workDir, ".bragger", "backup", "0.4.0", "applications.jsonl")
-	if !strings.Contains(output, "2 application(s)") || !strings.Contains(output, backup) {
-		t.Errorf("output should mention count and backup path: %s", output)
-	}
-	if got, _ := os.ReadFile(backup); string(got) != legacyWorkspaceJSONL {
-		t.Errorf("backup differs from original")
-	}
-	if v, _ := os.ReadFile(filepath.Join(workDir, ".bragger", "version")); string(v) != templates.Version {
-		t.Errorf("version = %q", v)
-	}
-
-	stdout, stderr, err := runAppSplit(t, workDir, "show", "app-bbbb0001", "--json")
-	if err != nil {
-		t.Fatalf("show failed: %v\n%s", err, stderr)
-	}
-	var app struct {
-		UpdatedAt string `json:"updated_at"`
-		History   []struct {
-			Status string `json:"status"`
-			Note   string `json:"note"`
-		} `json:"history"`
-	}
-	mustJSON(t, stdout, &app)
-	if app.UpdatedAt != "2026-02-03T10:00:00Z" {
-		t.Errorf("updated_at = %q", app.UpdatedAt)
-	}
-	if len(app.History) != 2 || app.History[0].Note != "Referral\nsaid \"great\" — ok ✓" || app.History[1].Status != "interviewing" {
-		t.Errorf("history = %+v", app.History)
-	}
-	if output, err := runApp(t, workDir, "list"); err != nil {
-		t.Errorf("list failed: %v\n%s", err, output)
-	}
-}
-
-func TestCLIUpgradeMigratesWhenVersionCurrent(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
-	writeWorkspace(t, workDir, templates.Version, legacyWorkspaceJSONL)
-
-	output, err := runApp(t, workDir, "upgrade")
-	if err != nil {
-		t.Fatalf("upgrade failed: %v\n%s", err, output)
-	}
-	if !strings.Contains(output, "2 application(s)") || !strings.Contains(output, "already at version "+templates.Version) {
-		t.Errorf("unexpected output: %s", output)
-	}
-}
-
-func TestCLINewerWorkspaceRefused(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
-	writeWorkspace(t, workDir, "0.10.0", legacyWorkspaceJSONL)
-
-	for _, cmd := range []string{"list", "upgrade"} {
-		output, err := runApp(t, workDir, cmd)
-		if err == nil || !strings.Contains(output, "newer than this bragger") || !strings.Contains(output, "Install bragger v0.10.0 or newer.") {
-			t.Errorf("%s should be refused as newer, err=%v output=%s", cmd, err, output)
-		}
-	}
-	if got, _ := os.ReadFile(filepath.Join(workDir, "applications.jsonl")); string(got) != legacyWorkspaceJSONL {
-		t.Error("applications.jsonl was modified")
-	}
-	if v, _ := os.ReadFile(filepath.Join(workDir, ".bragger", "version")); string(v) != "0.10.0" {
-		t.Errorf("version file changed to %q", v)
-	}
-}
-
 func writeRawApps(t *testing.T, workDir string, lines ...string) {
 	t.Helper()
 	data := strings.Join(lines, "\n") + "\n"
@@ -1566,24 +1456,6 @@ func TestCLIInvalidStatusListsAll(t *testing.T) {
 	}
 }
 
-func TestCLIUpgradeRefusesInvalidStatus(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
-	bad := `{"id":"app-cccc0001","company":"Acme","role":"Dev","status":"phone-screen","date_applied":"2026-01-02","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-01-02T09:00:00Z"}` + "\n"
-	writeWorkspace(t, workDir, "0.4.0", bad)
-
-	output, err := runApp(t, workDir, "upgrade")
-	if err == nil || !strings.Contains(output, `unknown status "phone-screen"`) {
-		t.Fatalf("upgrade should fail, err=%v output=%s", err, output)
-	}
-	if v, _ := os.ReadFile(filepath.Join(workDir, ".bragger", "version")); string(v) != "0.4.0" {
-		t.Errorf("version = %q, want 0.4.0", v)
-	}
-	if got, _ := os.ReadFile(filepath.Join(workDir, "applications.jsonl")); string(got) != bad {
-		t.Error("applications.jsonl was modified")
-	}
-}
-
 func quietAppLine(id, company string, daysAgo int) string {
 	at := time.Now().UTC().AddDate(0, 0, -daysAgo).Format(time.RFC3339)
 	return `{"id":"` + id + `","company":"` + company + `","role":"Dev","status":"applied","date_applied":"2026-01-01","created_at":"` + at + `","updated_at":"` + at + `"}`
@@ -1661,34 +1533,6 @@ func TestCLIShowIndentsMultilineNote(t *testing.T) {
 	}
 }
 
-func TestCLIVersionNewerWorkspace(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
-	writeWorkspace(t, workDir, "0.10.0", "")
-	out, err := runApp(t, workDir, "version")
-	if err != nil {
-		t.Fatalf("version failed: %v\n%s", err, out)
-	}
-	if !strings.Contains(out, "Install bragger v0.10.0 or newer.") || strings.Contains(out, "outdated") {
-		t.Errorf("unexpected output: %s", out)
-	}
-}
-
-func TestCLIGateSkipsNonWorkspaceCommands(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
-	writeWorkspace(t, workDir, "0.4.0", "")
-	for _, cmd := range []string{"--help", "-h", "bogus"} {
-		out, _ := runApp(t, workDir, cmd)
-		if strings.Contains(out, "bragger upgrade' first") {
-			t.Errorf("%s printed the upgrade message: %s", cmd, out)
-		}
-	}
-	if out, err := runApp(t, workDir, "kb", "list"); err == nil || !strings.Contains(out, "bragger upgrade' first") {
-		t.Errorf("kb should be gated, err=%v output=%s", err, out)
-	}
-}
-
 func TestCLILoadErrorKeepsOwnWords(t *testing.T) {
 	workDir, cleanup := setupIntegrationTest(t)
 	defer cleanup()
@@ -1696,5 +1540,101 @@ func TestCLILoadErrorKeepsOwnWords(t *testing.T) {
 	_, stderr, err := runAppSplit(t, workDir, "list")
 	if err == nil || !strings.HasPrefix(stderr, "Error: applications.jsonl line 1: invalid JSON") || strings.Contains(stderr, "closing quiet") {
 		t.Errorf("err=%v stderr=%s", err, stderr)
+	}
+}
+
+func TestCLIInitWritesAgentsMD(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	os.Remove(filepath.Join(workDir, "applications.jsonl"))
+
+	out, err := runApp(t, workDir, "init")
+	if err != nil {
+		t.Fatalf("init failed: %v\n%s", err, out)
+	}
+	want, err := templates.Files.ReadFile("AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(workDir, "AGENTS.md")); !bytes.Equal(got, want) {
+		t.Errorf("AGENTS.md = %q, want the embedded file", got)
+	}
+	if !strings.Contains(out, "Created AGENTS.md") {
+		t.Errorf("output = %q", out)
+	}
+	for _, name := range []string{".bragger", ".claude", "scripts", "package.json", "outputs"} {
+		if _, err := os.Stat(filepath.Join(workDir, name)); err == nil {
+			t.Errorf("%s should not exist", name)
+		}
+	}
+}
+
+func TestCLIInitKeepsExistingAgentsMD(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	path := filepath.Join(workDir, "AGENTS.md")
+	if err := os.WriteFile(path, []byte("# mine\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runApp(t, workDir, "init")
+	if err != nil {
+		t.Fatalf("init failed: %v\n%s", err, out)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# mine\n" {
+		t.Errorf("AGENTS.md = %q", got)
+	}
+	if !strings.Contains(out, "AGENTS.md already exists; left it unchanged") {
+		t.Errorf("output = %q", out)
+	}
+}
+
+func TestCLIIgnoresOldBraggerDir(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	if err := os.MkdirAll(filepath.Join(workDir, ".bragger"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, ".bragger", "version"), []byte("0.4.0"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	writeRawApps(t, workDir, quietAppLine("app-aaaa0001", "Acme", 1))
+
+	if out, err := runApp(t, workDir, "list"); err != nil || !strings.Contains(out, "Acme") {
+		t.Errorf("list: err=%v output=%s", err, out)
+	}
+	if out, err := runApp(t, workDir, "version"); err != nil {
+		t.Errorf("version: err=%v output=%s", err, out)
+	}
+}
+
+func TestCLIRefusesLegacyNotes(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeRawApps(t, workDir, `{"id":"app-aaaa0001","company":"Acme","role":"Dev","status":"applied","date_applied":"2026-01-02","notes":"x","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-01-02T09:00:00Z"}`)
+
+	_, stderr, err := runAppSplit(t, workDir, "list")
+	if err == nil || !strings.Contains(stderr, "applications.jsonl line 1") || !strings.Contains(stderr, "notes") {
+		t.Errorf("err=%v stderr=%s", err, stderr)
+	}
+}
+
+func TestCLIRefusesUnknownStatus(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeRawApps(t, workDir, `{"id":"app-aaaa0001","company":"Acme","role":"Dev","status":"phone-screen","date_applied":"2026-01-02","history":[{"at":"2025-01-01T00:00:00Z","status":"phone-screen"}],"created_at":"2026-01-02T09:00:00Z","updated_at":"2026-01-02T09:00:00Z"}`)
+
+	_, stderr, err := runAppSplit(t, workDir, "list")
+	if err == nil || !strings.Contains(stderr, "line 1") || !strings.Contains(stderr, "phone-screen") {
+		t.Errorf("err=%v stderr=%s", err, stderr)
+	}
+}
+
+func TestCLIVersion(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	out, err := runApp(t, workDir, "version")
+	if err != nil || out != "bragger v"+templates.Version+"\n" {
+		t.Errorf("err=%v output=%q", err, out)
 	}
 }

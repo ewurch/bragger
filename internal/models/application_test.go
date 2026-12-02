@@ -67,33 +67,6 @@ func TestStatusIsValid(t *testing.T) {
 	}
 }
 
-func TestApplicationFields(t *testing.T) {
-	app := NewApplication("Company", "Role")
-
-	// Test setting optional fields
-	app.JDURL = "https://example.com/job"
-	app.JDContent = "This is a job description"
-	app.CompanyURL = "https://example.com"
-	app.ResumePath = "outputs/resume.html"
-	app.Notes = "Applied via referral"
-
-	if app.JDURL != "https://example.com/job" {
-		t.Errorf("JDURL not set correctly")
-	}
-	if app.JDContent != "This is a job description" {
-		t.Errorf("JDContent not set correctly")
-	}
-	if app.CompanyURL != "https://example.com" {
-		t.Errorf("CompanyURL not set correctly")
-	}
-	if app.ResumePath != "outputs/resume.html" {
-		t.Errorf("ResumePath not set correctly")
-	}
-	if app.Notes != "Applied via referral" {
-		t.Errorf("Notes not set correctly")
-	}
-}
-
 func TestSetStatusAppendsEvent(t *testing.T) {
 	app := NewApplication("Company", "Role")
 	at := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
@@ -150,7 +123,19 @@ func TestValidate(t *testing.T) {
 			Status:  StatusApplied,
 			History: []Event{{At: at, Status: StatusRejected}},
 		}, `last status: "rejected"`},
-		{"legacy notes", Application{Status: StatusApplied, Notes: "x"}, `old "notes" field`},
+		{"unknown status", Application{
+			Status:  "phone-screen",
+			History: []Event{{At: at, Status: "phone-screen"}},
+		}, `phone-screen`},
+		{"unknown history status", Application{
+			Status:  StatusApplied,
+			History: []Event{{At: at, Status: "Applied"}},
+		}, `unknown status "Applied"`},
+		{"offer", Application{Status: StatusOffer, History: []Event{{At: at, Status: StatusOffer}}}, ""},
+		{"interviewing", Application{Status: StatusInterviewing, History: []Event{{At: at, Status: StatusInterviewing}}}, ""},
+		{"rejected", Application{Status: StatusRejected, History: []Event{{At: at, Status: StatusRejected}}}, ""},
+		{"withdrawn", Application{Status: StatusWithdrawn, History: []Event{{At: at, Status: StatusWithdrawn}}}, ""},
+		{"no-response", Application{Status: StatusNoResponse, History: []Event{{At: at, Status: StatusNoResponse}}}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -165,49 +150,6 @@ func TestValidate(t *testing.T) {
 				t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
 			}
 		})
-	}
-
-	err := (&Application{Status: StatusApplied, Notes: "x"}).Validate()
-	if !strings.Contains(err.Error(), "bragger upgrade") {
-		t.Errorf("legacy notes error should mention bragger upgrade: %v", err)
-	}
-}
-
-func TestMigrateLegacy(t *testing.T) {
-	at := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
-	app := &Application{ID: "app-1", Status: StatusOffer, Notes: "Referral", UpdatedAt: at}
-
-	if !app.MigrateLegacy() {
-		t.Fatal("expected a change")
-	}
-	want := []Event{{At: at, Note: "Referral"}, {At: at, Status: StatusOffer}}
-	if len(app.History) != 2 || app.History[0] != want[0] || app.History[1] != want[1] {
-		t.Errorf("history = %+v, want %+v", app.History, want)
-	}
-	if app.Notes != "" || !app.UpdatedAt.Equal(at) {
-		t.Errorf("notes %q, updated_at %v", app.Notes, app.UpdatedAt)
-	}
-	if err := app.Validate(); err != nil {
-		t.Errorf("Validate: %v", err)
-	}
-	if app.MigrateLegacy() {
-		t.Error("second call should change nothing")
-	}
-}
-
-func TestMigrateLegacyNothingToDo(t *testing.T) {
-	app := &Application{ID: "app-1", Status: StatusApplied, UpdatedAt: time.Now()}
-	if app.MigrateLegacy() || len(app.History) != 0 {
-		t.Errorf("expected no change, history %+v", app.History)
-	}
-}
-
-func TestMigrateLegacyPreservesText(t *testing.T) {
-	text := "line one\nsaid \"great\" — ok ✓"
-	app := &Application{ID: "app-1", Status: StatusApplied, Notes: text, UpdatedAt: time.Now()}
-	app.MigrateLegacy()
-	if len(app.History) != 1 || app.History[0].Note != text {
-		t.Errorf("history = %+v, want note %q", app.History, text)
 	}
 }
 
@@ -292,31 +234,5 @@ func TestStatusIsValidNew(t *testing.T) {
 	}
 	if Status("ghosted").IsValid() {
 		t.Error("ghosted should be invalid")
-	}
-}
-
-func TestMigrateLegacyEmptyStatusBecomesApplied(t *testing.T) {
-	app := &Application{ID: "app-1", UpdatedAt: time.Now()}
-	if !app.MigrateLegacy() {
-		t.Fatal("expected a change")
-	}
-	if app.Status != StatusApplied {
-		t.Errorf("status = %q, want applied", app.Status)
-	}
-	for _, e := range app.History {
-		if e.Status == "" && e.Note == "" {
-			t.Errorf("empty event appended: %+v", e)
-		}
-	}
-	if err := app.Validate(); err != nil {
-		t.Errorf("Validate: %v", err)
-	}
-}
-
-func TestMigrateLegacyStampsWithLastChange(t *testing.T) {
-	app := &Application{ID: "app-1", Status: StatusApplied, DateApplied: "2025-03-10", Notes: "Referral"}
-	app.MigrateLegacy()
-	if len(app.History) != 1 || app.History[0].At.Format("2006-01-02") != "2025-03-10" {
-		t.Errorf("history = %+v, want note dated 2025-03-10", app.History)
 	}
 }

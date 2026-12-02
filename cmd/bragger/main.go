@@ -6,9 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -134,10 +132,6 @@ func main() {
 
 	cmd := os.Args[1]
 	switch cmd {
-	case "add", "list", "show", "update", "remove", "stats", "note", "kb":
-		requireCurrentWorkspace()
-	}
-	switch cmd {
 	case "add", "list", "show", "update", "remove", "stats", "note":
 		skipID := ""
 		if (cmd == "update" || cmd == "note" || cmd == "remove") && len(os.Args) > 2 && !strings.HasPrefix(os.Args[2], "-") {
@@ -178,8 +172,6 @@ func main() {
 		cmdShow(store, os.Args[2:])
 	case "stats":
 		cmdStats(store, os.Args[2:])
-	case "upgrade":
-		cmdUpgrade()
 	case "version":
 		cmdVersion()
 	case "kb":
@@ -222,8 +214,7 @@ Commands:
   remove <id>      Remove an application
   stats            Show application statistics (--json for machine-readable output)
   kb <subcommand>  Manage candidate knowledge base (run 'bragger kb' for details)
-  upgrade          Upgrade workspace to latest version
-  version          Show CLI and workspace version
+  version          Show the bragger version
   help             Show this help message
 
 Flags for add command (optional - without flags, runs interactively):
@@ -627,31 +618,9 @@ func truncate(s string, max int) string {
 	return s[:max-3] + "..."
 }
 
-// cmdVersion prints the CLI version and workspace version (if initialized)
+// cmdVersion prints the bragger version.
 func cmdVersion() {
-	fmt.Printf("CLI version:       v%s\n", templates.Version)
-
-	cwd, err := os.Getwd()
-	if err != nil {
-		fmt.Println("Workspace version: (unable to determine)")
-		return
-	}
-
-	versionFile := filepath.Join(cwd, ".bragger", "version")
-	versionBytes, err := os.ReadFile(versionFile)
-	if err != nil {
-		fmt.Println("Workspace version: (not initialized)")
-		return
-	}
-
-	workspaceVersion := strings.TrimSpace(string(versionBytes))
-	if workspaceVersion == templates.Version {
-		fmt.Printf("Workspace version: v%s (up to date)\n", workspaceVersion)
-	} else if workspaceIsNewer(workspaceVersion) {
-		fmt.Printf("Workspace version: v%s\n%s\n", workspaceVersion, workspaceNewerMessage(workspaceVersion))
-	} else {
-		fmt.Printf("Workspace version: v%s (outdated, run 'bragger upgrade')\n", workspaceVersion)
-	}
+	fmt.Printf("bragger v%s\n", templates.Version)
 }
 
 // appStats summarises applications for the stats command.
@@ -816,70 +785,4 @@ func renderBar(count, maxCount, maxWidth int) string {
 		width = 1 // Ensure at least 1 char for non-zero counts
 	}
 	return strings.Repeat("█", width)
-}
-
-// requireCurrentWorkspace stops the command when the workspace was set up by
-// another bragger version. Workspaces without a version file pass.
-func requireCurrentWorkspace() {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return
-	}
-	versionBytes, err := os.ReadFile(filepath.Join(cwd, ".bragger", "version"))
-	if err != nil {
-		return
-	}
-	ws := strings.TrimSpace(string(versionBytes))
-	if ws == templates.Version {
-		return
-	}
-	if workspaceIsNewer(ws) {
-		exitWorkspaceNewer(ws)
-	}
-	fmt.Fprintf(os.Stderr,
-		"This workspace was set up by bragger v%s; this is v%s. Run 'bragger upgrade' first: it updates the agent skills and AGENTS.md and moves notes into each application's timeline (applications.jsonl is backed up first).\n",
-		ws, templates.Version)
-	os.Exit(1)
-}
-
-func workspaceNewerMessage(ws string) string {
-	return fmt.Sprintf("This workspace was set up by bragger v%s, which is newer than this bragger (v%s). Install bragger v%s or newer.",
-		ws, templates.Version, ws)
-}
-
-func exitWorkspaceNewer(ws string) {
-	fmt.Fprintln(os.Stderr, workspaceNewerMessage(ws))
-	os.Exit(1)
-}
-
-// workspaceIsNewer reports whether ws is a higher major.minor.patch than this
-// binary. An unparsable version counts as older.
-func workspaceIsNewer(ws string) bool {
-	w, ok := parseVersion(ws)
-	if !ok {
-		return false
-	}
-	b, _ := parseVersion(templates.Version)
-	for i := range w {
-		if w[i] != b[i] {
-			return w[i] > b[i]
-		}
-	}
-	return false
-}
-
-func parseVersion(v string) ([3]int, bool) {
-	var out [3]int
-	parts := strings.Split(strings.TrimPrefix(v, "v"), ".")
-	if len(parts) != 3 {
-		return out, false
-	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return out, false
-		}
-		out[i] = n
-	}
-	return out, true
 }
