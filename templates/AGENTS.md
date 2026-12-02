@@ -37,6 +37,7 @@ bragger show <id>            # Show application details with JD
 bragger show <id> --json     # Show one application as JSON (for agents)
 bragger stats --json         # Statistics as JSON
 bragger update <id>          # Update application status
+bragger note <id> "text"     # Add a note to the timeline
 bragger remove <id>          # Remove an application
 ```
 

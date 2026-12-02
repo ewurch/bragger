@@ -43,7 +43,7 @@ func registerAppFlags(fs *flag.FlagSet) *appFlags {
 	fs.StringVar(&f.jdFile, "jd-file", "", "Path to file containing job description")
 	fs.StringVar(&f.companyURL, "company-url", "", "Company website")
 	fs.StringVar(&f.resumePath, "resume-path", "", "Path to resume file")
-	fs.StringVar(&f.notes, "notes", "", "Notes about application")
+	fs.StringVar(&f.notes, "notes", "", "Add a note (appends to the timeline)")
 	return f
 }
 
@@ -91,8 +91,16 @@ func (f *appFlags) loadJDContent() (string, error) {
 	return f.jdContent, nil
 }
 
-// applyToApplication applies non-empty flag values to an application
-func (f *appFlags) applyToApplication(app *models.Application) error {
+// applyToApplication applies non-empty flag values to an application.
+// --status and --notes are recorded in the timeline at now; --date only
+// changes DateApplied.
+func (f *appFlags) applyToApplication(app *models.Application, now time.Time) error {
+	// Read the JD first so a bad file leaves the application untouched.
+	jdContent, err := f.loadJDContent()
+	if err != nil {
+		return fmt.Errorf("Error reading JD file: %v", err)
+	}
+
 	if f.company != "" {
 		app.Company = f.company
 	}
@@ -100,7 +108,7 @@ func (f *appFlags) applyToApplication(app *models.Application) error {
 		app.Role = f.role
 	}
 	if f.status != "" {
-		app.Status = models.Status(f.status)
+		app.SetStatus(models.Status(f.status), now, false)
 	}
 	if f.date != "" {
 		app.DateApplied = f.date
@@ -115,13 +123,7 @@ func (f *appFlags) applyToApplication(app *models.Application) error {
 		app.ResumePath = f.resumePath
 	}
 	if f.notes != "" {
-		app.Notes = f.notes
-	}
-
-	// Handle JD content (from file or inline)
-	jdContent, err := f.loadJDContent()
-	if err != nil {
-		return fmt.Errorf("Error reading JD file: %v", err)
+		app.AddNote(f.notes, now)
 	}
 	if jdContent != "" {
 		app.JDContent = jdContent
@@ -165,6 +167,8 @@ func main() {
 			os.Exit(1)
 		}
 		cmdRemove(store, os.Args[2])
+	case "note":
+		cmdNote(store, os.Args[2:])
 	case "show":
 		cmdShow(store, os.Args[2:])
 	case "stats":
@@ -200,6 +204,7 @@ Commands:
   list             List all applications (--json for machine-readable output)
   show <id>        Show details of an application (--json for machine-readable output)
   update <id>      Update an application
+  note <id> <text> Add a note to an application's timeline
   remove <id>      Remove an application
   stats            Show application statistics (--json for machine-readable output)
   kb <subcommand>  Manage candidate knowledge base (run 'bragger kb' for details)
@@ -217,7 +222,7 @@ Flags for add command (optional - without flags, runs interactively):
   --jd-file        Path to file containing job description
   --company-url    Company website
   --resume-path    Path to resume file
-  --notes          Notes about application
+  --notes          Add a note (appends to the timeline)
 
 Flags for update command (optional - without flags, runs interactively):
   All flags from add command are supported. Only provided flags will be updated.
@@ -264,7 +269,7 @@ func cmdAdd(store *storage.Storage, args []string) {
 		}
 
 		app = models.NewApplication(flags.company, flags.role)
-		if err := flags.applyToApplication(app); err != nil {
+		if err := flags.applyToApplication(app, time.Now()); err != nil {
 			fmt.Println(err)
 			os.Exit(1)
 		}
@@ -315,7 +320,9 @@ func cmdAdd(store *storage.Storage, args []string) {
 
 		fmt.Print("Notes (optional): ")
 		notes, _ := reader.ReadString('\n')
-		app.Notes = strings.TrimSpace(notes)
+		if notes = strings.TrimSpace(notes); notes != "" {
+			app.AddNote(notes, time.Now())
+		}
 	}
 
 	if err := store.Add(app); err != nil {
@@ -425,16 +432,49 @@ func cmdShow(store *storage.Storage, args []string) {
 	if app.ResumePath != "" {
 		fmt.Printf("Resume Path:  %s\n", app.ResumePath)
 	}
-	if app.Notes != "" {
-		fmt.Printf("Notes:        %s\n", app.Notes)
-	}
-
 	fmt.Printf("Created:      %s\n", app.CreatedAt.Format(time.RFC3339))
 	fmt.Printf("Updated:      %s\n", app.UpdatedAt.Format(time.RFC3339))
+
+	fmt.Printf("\nTimeline:\n")
+	fmt.Printf("  %s  %s\n", app.DateApplied, models.StatusApplied)
+	for _, e := range app.History {
+		date := e.At.Format("2006-01-02")
+		switch {
+		case e.Note != "":
+			fmt.Printf("  %s  note: %s\n", date, e.Note)
+		case e.Auto:
+			fmt.Printf("  %s  %s (auto: no change in 30 days)\n", date, e.Status)
+		default:
+			fmt.Printf("  %s  %s\n", date, e.Status)
+		}
+	}
 
 	if app.JDContent != "" {
 		fmt.Printf("\n--- Job Description ---\n%s\n", app.JDContent)
 	}
+}
+
+func cmdNote(store *storage.Storage, args []string) {
+	fs := flag.NewFlagSet("note", flag.ExitOnError)
+	id, err := parseIDArgs(fs, args)
+	text := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if err != nil || text == "" {
+		fmt.Println("Usage: bragger note <id> <text...>")
+		os.Exit(1)
+	}
+
+	err = store.Update(id, func(a *models.Application) {
+		a.AddNote(text, time.Now())
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		fmt.Printf("Application not found: %s\n", id)
+		os.Exit(1)
+	}
+	if err != nil {
+		fmt.Printf("Error adding note: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Note added to %s.\n", id)
 }
 
 func cmdUpdate(store *storage.Storage, id string, args []string) {
@@ -459,23 +499,15 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 			os.Exit(1)
 		}
 
-		if err := flags.applyToApplication(app); err != nil {
-			fmt.Println(err)
+		var applyErr error
+		err = store.Update(id, func(a *models.Application) {
+			applyErr = flags.applyToApplication(a, time.Now())
+			app = a
+		})
+		if applyErr != nil {
+			fmt.Println(applyErr)
 			os.Exit(1)
 		}
-
-		// Save the updated application
-		err = store.Update(id, func(a *models.Application) {
-			a.Company = app.Company
-			a.Role = app.Role
-			a.Status = app.Status
-			a.DateApplied = app.DateApplied
-			a.JDURL = app.JDURL
-			a.JDContent = app.JDContent
-			a.CompanyURL = app.CompanyURL
-			a.ResumePath = app.ResumePath
-			a.Notes = app.Notes
-		})
 		if err != nil {
 			fmt.Printf("Error updating application: %v\n", err)
 			os.Exit(1)
@@ -504,7 +536,7 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 			}
 
 			err = store.Update(id, func(a *models.Application) {
-				a.Status = newStatus
+				a.SetStatus(newStatus, time.Now(), false)
 			})
 			if err != nil {
 				fmt.Printf("Error updating application: %v\n", err)
@@ -514,20 +546,19 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 			fmt.Printf("Status updated to: %s\n", newStatus)
 		}
 
-		fmt.Printf("Current notes: %s\n", app.Notes)
-		fmt.Print("New notes [enter to skip]: ")
-		notes, _ := reader.ReadString('\n')
-		notes = strings.TrimSpace(notes)
+		fmt.Print("Add a note [enter to skip]: ")
+		note, _ := reader.ReadString('\n')
+		note = strings.TrimSpace(note)
 
-		if notes != "" {
+		if note != "" {
 			err = store.Update(id, func(a *models.Application) {
-				a.Notes = notes
+				a.AddNote(note, time.Now())
 			})
 			if err != nil {
-				fmt.Printf("Error updating notes: %v\n", err)
+				fmt.Printf("Error adding note: %v\n", err)
 				os.Exit(1)
 			}
-			fmt.Println("Notes updated.")
+			fmt.Println("Note added.")
 		}
 
 		fmt.Println("Update complete.")

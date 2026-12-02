@@ -93,3 +93,82 @@ func TestApplicationFields(t *testing.T) {
 		t.Errorf("Notes not set correctly")
 	}
 }
+
+func TestSetStatusAppendsEvent(t *testing.T) {
+	app := NewApplication("Company", "Role")
+	at := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+
+	app.SetStatus(StatusInterviewing, at, false)
+
+	if app.Status != StatusInterviewing {
+		t.Errorf("Status = %q, want interviewing", app.Status)
+	}
+	want := []Event{{At: at, Status: StatusInterviewing}}
+	if len(app.History) != 1 || app.History[0] != want[0] {
+		t.Errorf("History = %+v, want %+v", app.History, want)
+	}
+}
+
+func TestSetStatusSameStatusNoEvent(t *testing.T) {
+	app := NewApplication("Company", "Role")
+
+	app.SetStatus(StatusApplied, time.Now(), false)
+
+	if len(app.History) != 0 {
+		t.Errorf("History = %+v, want empty", app.History)
+	}
+}
+
+func TestAddNote(t *testing.T) {
+	app := NewApplication("Company", "Role")
+	t1 := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	t2 := t1.Add(24 * time.Hour)
+
+	app.AddNote("first", t1)
+	app.AddNote("second", t2)
+
+	want := []Event{{At: t1, Note: "first"}, {At: t2, Note: "second"}}
+	if len(app.History) != 2 || app.History[0] != want[0] || app.History[1] != want[1] {
+		t.Errorf("History = %+v, want %+v", app.History, want)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	at := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name    string
+		app     Application
+		wantErr string
+	}{
+		{"no history, applied", Application{Status: StatusApplied}, ""},
+		{"history matches status", Application{
+			Status:  StatusInterviewing,
+			History: []Event{{At: at, Status: StatusInterviewing}, {At: at, Note: "x"}},
+		}, ""},
+		{"no history, offer", Application{Status: StatusOffer}, `does not match the timeline`},
+		{"stale status", Application{
+			Status:  StatusApplied,
+			History: []Event{{At: at, Status: StatusRejected}},
+		}, `last status: "rejected"`},
+		{"legacy notes", Application{Status: StatusApplied, Notes: "x"}, `old "notes" field`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.app.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
+
+	err := (&Application{Status: StatusApplied, Notes: "x"}).Validate()
+	if !strings.Contains(err.Error(), "bragger upgrade") {
+		t.Errorf("legacy notes error should mention bragger upgrade: %v", err)
+	}
+}

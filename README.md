@@ -91,6 +91,9 @@ bragger stats --json
 
 # Update status
 bragger update app-a1b2c3d4 --status "interviewing" --notes "Phone screen scheduled"
+
+# Add a note to the timeline
+bragger note app-a1b2c3d4 "Sent thank-you email"
 ```
 
 ### 5. Generate Resumes (with AI)
@@ -129,6 +132,7 @@ The PDF will be created and Finder will open with the file selected for easy upl
 | `bragger show <id> [--json]` | Show application details |
 | `bragger stats [--json]` | Show application statistics |
 | `bragger update <id>` | Update an application |
+| `bragger note <id> "text"` | Add a note to the timeline |
 | `bragger remove <id>` | Remove an application |
 | `bragger kb show [--json]` | Show knowledge base entries |
 | `bragger kb context` | Export KB in markdown (for AI) |

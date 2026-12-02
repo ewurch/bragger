@@ -26,11 +26,17 @@ Never edit `applications.jsonl` or `candidate-kb.jsonl` directly. bragger refuse
   "jd_content": "Full job description...",
   "resume_path": "outputs/company_role/resume.html",
   "company_url": "https://company.com",
-  "notes": "Free-form notes",
+  "history": [
+    {"at": "2025-01-20T10:00:00Z", "status": "interviewing"},
+    {"at": "2025-01-22T09:30:00Z", "note": "Phone screen went well"},
+    {"at": "2025-02-20T00:00:00Z", "status": "rejected", "auto": true}
+  ],
   "created_at": "...",
   "updated_at": "..."
 }
 ```
+
+`history` is the timeline of status changes and notes, oldest first. Each event has `at` and either a `status` (`auto` is true when bragger set it) or a `note`. The application's own `status` always equals the last status event (or `applied` when there is none). Notes are never edited: a correction is a new note.
 
 ## Capabilities
 
@@ -99,7 +105,7 @@ Update status or other fields of an existing application.
 - "Update app-xxx to interviewing"
 - "I got rejected from Google"
 - "Mark the Amazon application as offer"
-- "Add notes to app-xxx"
+- "Add a note to app-xxx"
 
 ### 5. Remove Application
 
@@ -158,11 +164,13 @@ bragger remove <id>      # Remove with confirmation
 | `--jd-file` | No | Path to file containing job description |
 | `--company-url` | No | Company website |
 | `--resume-path` | No | Path to resume file |
-| `--notes` | No | Notes about application |
+| `--notes` | No | Add a note (appends to the timeline) |
 
 **For `add`:** `--company` and `--role` are required when using flags. Without any flags, runs interactively.
 
 **For `update`:** All flags are optional. Only provided flags will be updated. Without flags, runs interactively.
+
+**Note:** `--notes` always appends a note to the timeline; it never replaces earlier notes.
 
 **Note:** `--jd-content` and `--jd-file` cannot be used together.
 
@@ -176,6 +184,9 @@ bragger update app-xxx --status "interviewing"
 
 # Update multiple fields
 bragger update app-xxx --status "offer" --notes "Accepted the offer!"
+
+# Add a note without changing anything else
+bragger note app-xxx "Recruiter asked for salary expectations"
 
 # Add JD content later
 bragger update app-xxx --jd-file ./jd.txt

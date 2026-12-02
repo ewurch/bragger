@@ -21,7 +21,7 @@ func New(filePath string) *Storage {
 }
 
 func (s *Storage) Load() ([]*models.Application, error) {
-	return readJSONL[models.Application](s.filePath, nil)
+	return readJSONL(s.filePath, func(a *models.Application) error { return a.Validate() })
 }
 
 func (s *Storage) Save(apps []*models.Application) error {

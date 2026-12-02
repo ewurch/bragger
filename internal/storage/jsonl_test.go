@@ -3,7 +3,9 @@ package storage
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ewurch/bragger/internal/models"
 )
@@ -50,7 +52,7 @@ func TestStorageAddAndLoad(t *testing.T) {
 	app := models.NewApplication("TestCorp", "Engineer")
 	app.JDURL = "https://example.com/job"
 	app.JDContent = "Test job description"
-	app.Notes = "Test notes"
+	app.AddNote("Test notes", time.Now())
 
 	// Add application
 	if err := store.Add(app); err != nil {
@@ -130,7 +132,7 @@ func TestStorageUpdate(t *testing.T) {
 
 	t.Run("update status", func(t *testing.T) {
 		err := store.Update(app.ID, func(a *models.Application) {
-			a.Status = models.StatusInterviewing
+			a.SetStatus(models.StatusInterviewing, time.Now(), false)
 		})
 		if err != nil {
 			t.Fatalf("failed to update: %v", err)
@@ -144,21 +146,22 @@ func TestStorageUpdate(t *testing.T) {
 
 	t.Run("update notes", func(t *testing.T) {
 		err := store.Update(app.ID, func(a *models.Application) {
-			a.Notes = "Updated notes"
+			a.AddNote("Updated notes", time.Now())
 		})
 		if err != nil {
 			t.Fatalf("failed to update: %v", err)
 		}
 
 		updated, _ := store.Get(app.ID)
-		if updated.Notes != "Updated notes" {
-			t.Errorf("expected notes 'Updated notes', got %q", updated.Notes)
+		last := updated.History[len(updated.History)-1]
+		if last.Note != "Updated notes" {
+			t.Errorf("expected last note 'Updated notes', got %q", last.Note)
 		}
 	})
 
 	t.Run("update non-existing ID", func(t *testing.T) {
 		err := store.Update("app-nonexistent", func(a *models.Application) {
-			a.Notes = "test"
+			a.AddNote("test", time.Now())
 		})
 		if err == nil {
 			t.Error("expected error for non-existent ID")
@@ -226,5 +229,21 @@ Requirements:
 
 	if loaded.JDContent != multilineJD {
 		t.Errorf("multiline JD content not preserved.\nExpected:\n%s\n\nGot:\n%s", multilineJD, loaded.JDContent)
+	}
+}
+
+func TestStorageLoadRefusesStatusMismatch(t *testing.T) {
+	store, path, cleanup := setupTestStorage(t)
+	defer cleanup()
+
+	content := `{"id":"app-a","company":"B","role":"R","status":"applied","date_applied":"2026-01-01"}` + "\n" +
+		`{"id":"app-b","company":"C","role":"R","status":"offer","date_applied":"2026-01-02"}` + "\n"
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := store.Load()
+	if err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Fatalf("expected error naming line 2, got %v", err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ewurch/bragger/internal/models"
+	"time"
 )
 
 var binaryPath string
@@ -1250,5 +1251,101 @@ func TestCLIKBShowJSON(t *testing.T) {
 		if len(entries) != tc.want {
 			t.Errorf("%v: got %d entries, want %d", tc.args, len(entries), tc.want)
 		}
+	}
+}
+
+func addTimelineApp(t *testing.T, workDir string, extra ...string) string {
+	t.Helper()
+	args := append([]string{"add", "--company", "TimelineCorp", "--role", "Engineer"}, extra...)
+	out, err := runApp(t, workDir, args...)
+	if err != nil {
+		t.Fatalf("add failed: %v\n%s", err, out)
+	}
+	return extractAppID(out)
+}
+
+func TestCLINoteAppends(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir)
+
+	if out, err := runApp(t, workDir, "note", id, "First"); err != nil || !strings.Contains(out, "Note added to "+id+".") {
+		t.Fatalf("note failed: %v\n%s", err, out)
+	}
+	if out, err := runApp(t, workDir, "note", id, "Second", "words", "here"); err != nil {
+		t.Fatalf("note failed: %v\n%s", err, out)
+	}
+	if out, err := runApp(t, workDir, "note", id); err == nil {
+		t.Errorf("empty note should fail, got: %s", out)
+	}
+
+	out, err := runApp(t, workDir, "show", id)
+	if err != nil {
+		t.Fatalf("show failed: %v\n%s", err, out)
+	}
+	first := strings.Index(out, "note: First")
+	second := strings.Index(out, "note: Second words here")
+	if !strings.Contains(out, "Timeline:") || first < 0 || second < first {
+		t.Errorf("timeline wrong:\n%s", out)
+	}
+}
+
+func TestCLINotesFlagAppends(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir)
+
+	for _, n := range []string{"A", "B"} {
+		if out, err := runApp(t, workDir, "update", id, "--notes", n); err != nil {
+			t.Fatalf("update failed: %v\n%s", err, out)
+		}
+	}
+	out, _ := runApp(t, workDir, "show", id)
+	if !strings.Contains(out, "note: A") || !strings.Contains(out, "note: B") {
+		t.Errorf("both notes expected:\n%s", out)
+	}
+}
+
+func TestCLIBackfillTimeline(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir, "--date", "2025-01-15", "--status", "interviewing")
+
+	out, _ := runApp(t, workDir, "show", id)
+	applied := strings.Index(out, "2025-01-15  applied")
+	today := strings.Index(out, time.Now().Format("2006-01-02")+"  interviewing")
+	if applied < 0 || today < applied {
+		t.Errorf("timeline wrong:\n%s", out)
+	}
+
+	stdout, _, err := runAppSplit(t, workDir, "show", id, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var app struct {
+		History []map[string]any `json:"history"`
+	}
+	mustJSON(t, stdout, &app)
+	if len(app.History) != 1 {
+		t.Errorf("history len = %d, want 1", len(app.History))
+	}
+}
+
+func TestCLIUpdateDateNoEvent(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir)
+
+	if out, err := runApp(t, workDir, "update", id, "--date", "2025-02-01"); err != nil {
+		t.Fatalf("update failed: %v\n%s", err, out)
+	}
+	stdout, _, _ := runAppSplit(t, workDir, "show", id, "--json")
+	var app struct {
+		DateApplied string           `json:"date_applied"`
+		History     []map[string]any `json:"history"`
+	}
+	mustJSON(t, stdout, &app)
+	if app.DateApplied != "2025-02-01" || len(app.History) != 0 {
+		t.Errorf("got %+v", app)
 	}
 }
