@@ -1865,3 +1865,31 @@ func TestKBShowKeepsHTMLCharacters(t *testing.T) {
 		t.Errorf("summary escaped HTML:\n%s", out)
 	}
 }
+
+func TestCLIReadOnlyWorkspaceStillReads(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	workDir := setupIntegrationTest(t)
+	writeRawApps(t, workDir, quietAppLine("app-aaaa0001", "Acme", 1))
+	if err := os.Chmod(workDir, 0555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(workDir, 0755) })
+	if f, err := os.Create(filepath.Join(workDir, "probe")); err == nil {
+		f.Close()
+		t.Skip("this OS ignores read-only directories")
+	}
+
+	for _, args := range [][]string{
+		{"list", "--json"}, {"show", "app-aaaa0001", "--json"}, {"stats", "--json"},
+	} {
+		stdout, stderr, err := runAppSplit(t, workDir, args...)
+		if err != nil {
+			t.Errorf("%v: %v\n%s", args, err, stderr)
+			continue
+		}
+		var v any
+		mustJSON(t, stdout, &v)
+	}
+}
