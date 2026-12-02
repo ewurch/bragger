@@ -15,7 +15,8 @@ var (
 
 // lock creates path.lock, waiting while another bragger command holds it.
 // A lock older than lockStaleAge was left by a command that crashed, so it is
-// removed. The returned func releases the lock.
+// removed; one that cannot be removed waits out the timeout like any other.
+// The returned func releases the lock.
 func lock(path string) (func(), error) {
 	name := path + ".lock"
 	deadline := time.Now().Add(lockTimeout)
@@ -28,8 +29,7 @@ func lock(path string) (func(), error) {
 		if !os.IsExist(err) {
 			return nil, err
 		}
-		if info, err := os.Stat(name); err == nil && time.Since(info.ModTime()) > lockStaleAge {
-			os.Remove(name)
+		if info, err := os.Stat(name); err == nil && time.Since(info.ModTime()) > lockStaleAge && os.Remove(name) == nil {
 			continue
 		}
 		if time.Now().After(deadline) {
