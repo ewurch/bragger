@@ -93,14 +93,9 @@ func (f *appFlags) loadJDContent() (string, error) {
 
 // applyToApplication applies non-empty flag values to an application.
 // --status and --notes are recorded in the timeline at now; --date only
-// changes DateApplied.
-func (f *appFlags) applyToApplication(app *models.Application, now time.Time) error {
-	// Read the JD first so a bad file leaves the application untouched.
-	jdContent, err := f.loadJDContent()
-	if err != nil {
-		return fmt.Errorf("Error reading JD file: %v", err)
-	}
-
+// changes DateApplied. jdContent comes from loadJDContent, which callers run
+// before saving anything so a bad --jd-file changes nothing.
+func (f *appFlags) applyToApplication(app *models.Application, now time.Time, jdContent string) {
 	if f.company != "" {
 		app.Company = f.company
 	}
@@ -128,8 +123,6 @@ func (f *appFlags) applyToApplication(app *models.Application, now time.Time) er
 	if jdContent != "" {
 		app.JDContent = jdContent
 	}
-
-	return nil
 }
 
 func main() {
@@ -268,11 +261,14 @@ func cmdAdd(store *storage.Storage, args []string) {
 			os.Exit(1)
 		}
 
-		app = models.NewApplication(flags.company, flags.role)
-		if err := flags.applyToApplication(app, time.Now()); err != nil {
-			fmt.Println(err)
+		jdContent, err := flags.loadJDContent()
+		if err != nil {
+			fmt.Printf("Error reading JD file: %v\n", err)
 			os.Exit(1)
 		}
+
+		app = models.NewApplication(flags.company, flags.role)
+		flags.applyToApplication(app, time.Now(), jdContent)
 	} else {
 		// Interactive mode (original behavior)
 		reader := bufio.NewReader(os.Stdin)
@@ -499,15 +495,16 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 			os.Exit(1)
 		}
 
-		var applyErr error
-		err = store.Update(id, func(a *models.Application) {
-			applyErr = flags.applyToApplication(a, time.Now())
-			app = a
-		})
-		if applyErr != nil {
-			fmt.Println(applyErr)
+		jdContent, err := flags.loadJDContent()
+		if err != nil {
+			fmt.Printf("Error reading JD file: %v\n", err)
 			os.Exit(1)
 		}
+
+		err = store.Update(id, func(a *models.Application) {
+			flags.applyToApplication(a, time.Now(), jdContent)
+			app = a
+		})
 		if err != nil {
 			fmt.Printf("Error updating application: %v\n", err)
 			os.Exit(1)

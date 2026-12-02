@@ -1349,3 +1349,20 @@ func TestCLIUpdateDateNoEvent(t *testing.T) {
 		t.Errorf("got %+v", app)
 	}
 }
+
+func TestCLIUpdateBadJDFileWritesNothing(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir)
+	path := filepath.Join(workDir, "applications.jsonl")
+	before, _ := os.ReadFile(path)
+
+	out, err := runApp(t, workDir, "update", id, "--jd-file", "/nonexistent", "--status", "interviewing")
+	if err == nil {
+		t.Errorf("expected non-zero exit, got: %s", out)
+	}
+	after, _ := os.ReadFile(path)
+	if !bytes.Equal(before, after) {
+		t.Errorf("file changed:\n%s\n->\n%s", before, after)
+	}
+}
