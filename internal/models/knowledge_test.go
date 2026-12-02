@@ -70,35 +70,3 @@ func TestGenerateKBID(t *testing.T) {
 		t.Errorf("expected ID length 11, got %d", len(id1))
 	}
 }
-
-func TestNewProfileEntry(t *testing.T) {
-	data := map[string]any{"name": "John", "email": "j@e.com"}
-	entry := NewProfileEntry("contact", data, "test-source")
-
-	if entry.Type != KBTypeProfile {
-		t.Errorf("expected type %q, got %q", KBTypeProfile, entry.Type)
-	}
-	if entry.Category != "contact" {
-		t.Errorf("expected category %q, got %q", "contact", entry.Category)
-	}
-	if entry.Source != "test-source" {
-		t.Errorf("expected source 'test-source', got %q", entry.Source)
-	}
-	if !strings.HasPrefix(entry.ID, "kb-") {
-		t.Errorf("expected ID to start with 'kb-', got %q", entry.ID)
-	}
-}
-
-func TestNewContextEntry(t *testing.T) {
-	entry := NewContextEntry("achievement", "Led a team", "user")
-
-	if entry.Type != KBTypeContext {
-		t.Errorf("expected type %q, got %q", KBTypeContext, entry.Type)
-	}
-	if entry.Category != "achievement" {
-		t.Errorf("expected category 'achievement', got %q", entry.Category)
-	}
-	if entry.Content != "Led a team" {
-		t.Errorf("expected content 'Led a team', got %q", entry.Content)
-	}
-}

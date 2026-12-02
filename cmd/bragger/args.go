@@ -10,17 +10,33 @@ import (
 
 // parseOptionalPositional parses args into fs, accepting one positional
 // argument either before or after the flags. It returns "" when there is none.
-func parseOptionalPositional(fs *flag.FlagSet, args []string) (string, error) {
+func parseOptionalPositional(fs *flag.FlagSet, args []string) string {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		if err := fs.Parse(args[1:]); err != nil {
-			return "", err
-		}
-		return args[0], nil
+		fs.Parse(args[1:])
+		return args[0]
 	}
-	if err := fs.Parse(args); err != nil {
-		return "", err
+	fs.Parse(args)
+	return fs.Arg(0)
+}
+
+// idArg splits the id that leads the arguments of update and remove. Without
+// one it parses args with fs, so -h prints the flags and exits 0, then exits
+// with usage.
+func idArg(fs *flag.FlagSet, usage string, args []string) (string, []string) {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return args[0], args[1:]
 	}
-	return fs.Arg(0), nil
+	fs.Parse(args)
+	log.Fatal(usage)
+	return "", nil
+}
+
+// noStrayArgs exits when parsing stopped at a positional argument, which
+// would silently drop every flag after it (an unquoted value with spaces).
+func noStrayArgs(fs *flag.FlagSet) {
+	if fs.NArg() > 0 {
+		log.Fatalf("Error: unexpected argument %q (quote values that contain spaces)", fs.Arg(0))
+	}
 }
 
 // printJSON writes v to stdout as indented JSON followed by a newline,

@@ -1,9 +1,9 @@
 package templates
 
-import "embed"
+import _ "embed"
 
 //go:embed AGENTS.md
-var Files embed.FS
+var AgentsMD []byte
 
 // Version is the current version of Bragger
 const Version = "0.6.0"

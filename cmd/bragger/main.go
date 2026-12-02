@@ -125,21 +125,15 @@ func main() {
 	cmd, args := os.Args[1], os.Args[2:]
 	switch cmd {
 	case "init":
-		cmdInit()
+		cmdInit(args)
 	case "add":
 		cmdAdd(openStore(""), args)
 	case "list":
 		cmdList(openStore(""), args)
 	case "update":
-		if len(args) < 1 {
-			log.Fatal("Usage: bragger update <id> [flags]")
-		}
-		cmdUpdate(openStore(args[0]), args[0], args[1:])
+		cmdUpdate(args)
 	case "remove":
-		if len(args) < 1 {
-			log.Fatal("Usage: bragger remove <id>")
-		}
-		cmdRemove(openStore(args[0]), args[0])
+		cmdRemove(args)
 	case "show":
 		cmdShow(openStore(""), args)
 	case "stats":
@@ -147,11 +141,8 @@ func main() {
 	case "version":
 		cmdVersion()
 	case "kb":
-		if len(args) < 1 {
-			log.Fatal(kbUsage())
-		}
-		cmdKB(storage.NewKBStorage(""), args[0], args[1:])
-	case "help":
+		cmdKB(storage.NewKBStorage(""), args)
+	case "help", "-h", "--help":
 		fmt.Print(usage())
 	default:
 		log.Fatalf("Unknown command: %s\n%s", cmd, usage())
@@ -213,6 +204,7 @@ func cmdAdd(store *storage.Storage, args []string) {
 	fs := flag.NewFlagSet("add", flag.ExitOnError)
 	flags := registerAppFlags(fs)
 	fs.Parse(args)
+	noStrayArgs(fs)
 
 	if flags.company == "" || flags.role == "" {
 		log.Fatal("Error: --company and --role are required")
@@ -253,9 +245,6 @@ func cmdList(store *storage.Storage, args []string) {
 	}
 
 	if *asJSON {
-		if apps == nil {
-			apps = []*models.Application{}
-		}
 		printJSON(apps)
 		return
 	}
@@ -286,10 +275,7 @@ func cmdList(store *storage.Storage, args []string) {
 func cmdShow(store *storage.Storage, args []string) {
 	fs := flag.NewFlagSet("show", flag.ExitOnError)
 	asJSON := fs.Bool("json", false, "Print the application as JSON")
-	id, err := parseOptionalPositional(fs, args)
-	if err != nil {
-		log.Fatal(err)
-	}
+	id := parseOptionalPositional(fs, args)
 	if id == "" {
 		log.Fatal("Usage: bragger show <id> [--json]")
 	}
@@ -345,7 +331,14 @@ func cmdShow(store *storage.Storage, args []string) {
 	}
 }
 
-func cmdUpdate(store *storage.Storage, id string, args []string) {
+func cmdUpdate(args []string) {
+	fs := flag.NewFlagSet("update", flag.ExitOnError)
+	flags := registerAppFlags(fs)
+	id, args := idArg(fs, "Usage: bragger update <id> [flags]", args)
+	fs.Parse(args)
+	noStrayArgs(fs)
+
+	store := openStore(id)
 	app, err := store.Get(id)
 	if errors.Is(err, os.ErrNotExist) {
 		log.Fatalf("Application not found: %s", id)
@@ -353,10 +346,6 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 	if err != nil {
 		log.Fatal(err)
 	}
-
-	fs := flag.NewFlagSet("update", flag.ExitOnError)
-	flags := registerAppFlags(fs)
-	fs.Parse(args)
 
 	if fs.NFlag() == 0 {
 		fmt.Fprintln(os.Stderr, "Usage: bragger update <id> [flags]")
@@ -389,7 +378,13 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 	fmt.Printf("Date Applied: %s\n", app.DateApplied)
 }
 
-func cmdRemove(store *storage.Storage, id string) {
+func cmdRemove(args []string) {
+	fs := flag.NewFlagSet("remove", flag.ExitOnError)
+	id, args := idArg(fs, "Usage: bragger remove <id>", args)
+	fs.Parse(args)
+	noStrayArgs(fs)
+
+	store := openStore(id)
 	app, err := store.Get(id)
 	if errors.Is(err, os.ErrNotExist) {
 		log.Fatalf("Application not found: %s", id)

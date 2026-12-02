@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -9,14 +10,21 @@ import (
 )
 
 // cmdInit writes AGENTS.md into the current directory, never overwriting one.
-func cmdInit() {
-	if _, err := os.Stat("AGENTS.md"); err == nil {
+func cmdInit(args []string) {
+	fs := flag.NewFlagSet("init", flag.ExitOnError)
+	fs.Parse(args)
+	noStrayArgs(fs)
+
+	f, err := os.OpenFile("AGENTS.md", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if os.IsExist(err) {
 		fmt.Println("AGENTS.md already exists; left it unchanged.")
 		return
 	}
-	content, err := templates.Files.ReadFile("AGENTS.md")
 	if err == nil {
-		err = os.WriteFile("AGENTS.md", content, 0644)
+		_, err = f.Write(templates.AgentsMD)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
 	}
 	if err != nil {
 		log.Fatalf("Error writing AGENTS.md: %v", err)

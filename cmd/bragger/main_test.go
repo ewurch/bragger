@@ -471,6 +471,7 @@ func TestKBHelp(t *testing.T) {
 		"--category",
 		"--data",
 		"--content",
+		"--data replaces the whole object",
 	}
 	for category := range models.ProfileFields {
 		expectedStrings = append(expectedStrings, category+":")
@@ -606,6 +607,17 @@ func TestKBAddErrors(t *testing.T) {
 		}
 		if !strings.Contains(output, "invalid JSON") {
 			t.Errorf("expected JSON error, got: %s", output)
+		}
+	})
+
+	t.Run("data with a context category names the profile categories", func(t *testing.T) {
+		_, output, err := runAppSplit(t, workDir, "kb", "add",
+			"--category", "certification", "--data", `{"name":"Cert"}`)
+		if err == nil {
+			t.Error("expected error")
+		}
+		if !strings.Contains(output, "contact, experience, education, skills, certifications, languages") {
+			t.Errorf("expected the profile categories, got: %s", output)
 		}
 	})
 
@@ -1400,11 +1412,7 @@ func TestCLIInitWritesAgentsMD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("init failed: %v\n%s", err, out)
 	}
-	want, err := templates.Files.ReadFile("AGENTS.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := os.ReadFile(filepath.Join(workDir, "AGENTS.md")); !bytes.Equal(got, want) {
+	if got, _ := os.ReadFile(filepath.Join(workDir, "AGENTS.md")); !bytes.Equal(got, templates.AgentsMD) {
 		t.Errorf("AGENTS.md = %q, want the embedded file", got)
 	}
 	if !strings.Contains(out, "Created AGENTS.md") {
@@ -1633,5 +1641,91 @@ func TestCLIErrorsOnStderr(t *testing.T) {
 				t.Error("stderr is empty")
 			}
 		})
+	}
+}
+
+func TestCLIHelpExitsZero(t *testing.T) {
+	workDir := setupIntegrationTest(t)
+
+	// Usage goes to stdout.
+	for _, args := range [][]string{
+		{"-h"}, {"--help"}, {"help"}, {"kb"}, {"kb", "-h"}, {"kb", "--help"}, {"kb", "help"},
+	} {
+		stdout, stderr, err := runAppSplit(t, workDir, args...)
+		if err != nil || !strings.Contains(stdout, "Usage:") {
+			t.Errorf("%v: err=%v stdout=%s stderr=%s", args, err, stdout, stderr)
+		}
+	}
+
+	// Each command's own flags go to stderr (flag package).
+	for _, args := range [][]string{
+		{"init", "-h"}, {"add", "-h"}, {"list", "-h"}, {"show", "-h"},
+		{"update", "-h"}, {"remove", "-h"}, {"stats", "-h"}, {"version", "-h"},
+		{"kb", "add", "-h"}, {"kb", "show", "-h"}, {"kb", "update", "-h"}, {"kb", "remove", "-h"},
+	} {
+		_, stderr, err := runAppSplit(t, workDir, args...)
+		if err != nil || strings.Contains(stderr, "not found") {
+			t.Errorf("%v: err=%v stderr=%s", args, err, stderr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(workDir, "AGENTS.md")); err == nil {
+		t.Error("init -h wrote AGENTS.md")
+	}
+}
+
+func TestCLIBareBraggerStillFails(t *testing.T) {
+	_, stderr, err := runAppSplit(t, setupIntegrationTest(t))
+	if exitCode(err) != 1 || !strings.Contains(stderr, "Usage:") {
+		t.Errorf("exit %d, stderr %s", exitCode(err), stderr)
+	}
+}
+
+func TestCLIStrayArgumentsSaveNothing(t *testing.T) {
+	workDir := setupIntegrationTest(t)
+	appsPath := filepath.Join(workDir, "applications.jsonl")
+	kbPath := filepath.Join(workDir, "candidate-kb.jsonl")
+
+	_, stderr, err := runAppSplit(t, workDir, "add", "--company", "Acme", "--role", "Senior", "Engineer", "--status", "interviewing")
+	if exitCode(err) != 1 || !strings.Contains(stderr, `"Engineer"`) {
+		t.Errorf("add: exit %d, stderr %s", exitCode(err), stderr)
+	}
+	if _, err := os.Stat(appsPath); err == nil {
+		t.Error("add saved something")
+	}
+
+	_, stderr, err = runAppSplit(t, workDir, "kb", "add", "--category", "achievement", "--content", "Led", "the", "migration", "--source", "user")
+	if exitCode(err) != 1 || !strings.Contains(stderr, `"the"`) {
+		t.Errorf("kb add: exit %d, stderr %s", exitCode(err), stderr)
+	}
+	if _, err := os.Stat(kbPath); err == nil {
+		t.Error("kb add saved something")
+	}
+
+	out, err := runApp(t, workDir, "add", "--company", "Acme", "--role", "Engineer")
+	if err != nil {
+		t.Fatal(out)
+	}
+	id := regexp.MustCompile(`app-[0-9a-f]+`).FindString(out)
+	out, err = runApp(t, workDir, "kb", "add", "--category", "achievement", "--content", "Led")
+	if err != nil {
+		t.Fatal(out)
+	}
+	kbID := regexp.MustCompile(`kb-[0-9a-f]+`).FindString(out)
+	appsBefore, _ := os.ReadFile(appsPath)
+	kbBefore, _ := os.ReadFile(kbPath)
+
+	_, stderr, err = runAppSplit(t, workDir, "update", id, "--notes", "Phone", "screen")
+	if exitCode(err) != 1 || !strings.Contains(stderr, `"screen"`) {
+		t.Errorf("update: exit %d, stderr %s", exitCode(err), stderr)
+	}
+	_, stderr, err = runAppSplit(t, workDir, "kb", "update", kbID, "--content", "New", "text")
+	if exitCode(err) != 1 || !strings.Contains(stderr, `"text"`) {
+		t.Errorf("kb update: exit %d, stderr %s", exitCode(err), stderr)
+	}
+	if after, _ := os.ReadFile(appsPath); !bytes.Equal(appsBefore, after) {
+		t.Error("update changed applications.jsonl")
+	}
+	if after, _ := os.ReadFile(kbPath); !bytes.Equal(kbBefore, after) {
+		t.Error("kb update changed candidate-kb.jsonl")
 	}
 }

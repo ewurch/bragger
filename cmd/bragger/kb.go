@@ -51,6 +51,7 @@ Flags for add/update:
   --category     Category (required for add). A profile category (below) makes a profile entry
                  that takes --data; any other category makes a context entry that takes --content
   --data         JSON object for profile entries (e.g., '{"name":"Jane Roe","email":"jane@example.com"}')
+                 On update, --data replaces the whole object: send every field, not just the changed ones
   --content      Text for context entries
   --source       Where the fact came from (free text)
 
@@ -95,22 +96,23 @@ func registerKBFlags(fs *flag.FlagSet) *kbFlags {
 	return f
 }
 
-func cmdKB(store *storage.KBStorage, subcommand string, args []string) {
+func cmdKB(store *storage.KBStorage, args []string) {
+	if len(args) == 0 {
+		fmt.Print(kbUsage())
+		return
+	}
+	subcommand, args := args[0], args[1:]
 	switch subcommand {
+	case "help", "-h", "--help":
+		fmt.Print(kbUsage())
 	case "show":
 		cmdKBShow(store, args)
 	case "add":
 		cmdKBAdd(store, args)
 	case "update":
-		if len(args) < 1 {
-			log.Fatal("Usage: bragger kb update <id> [flags]")
-		}
-		cmdKBUpdate(store, args[0], args[1:])
+		cmdKBUpdate(store, args)
 	case "remove":
-		if len(args) < 1 {
-			log.Fatal("Usage: bragger kb remove <id>")
-		}
-		cmdKBRemove(store, args[0])
+		cmdKBRemove(store, args)
 	default:
 		log.Fatalf("Unknown kb subcommand: %s\n%s", subcommand, kbUsage())
 	}
@@ -119,10 +121,7 @@ func cmdKB(store *storage.KBStorage, subcommand string, args []string) {
 func cmdKBShow(store *storage.KBStorage, args []string) {
 	fs := flag.NewFlagSet("kb show", flag.ExitOnError)
 	asJSON := fs.Bool("json", false, "Print entries as JSON")
-	filter, err := parseOptionalPositional(fs, args)
-	if err != nil {
-		log.Fatal(err)
-	}
+	filter := parseOptionalPositional(fs, args)
 
 	all, err := store.Load()
 	if err != nil {
@@ -164,6 +163,7 @@ func cmdKBAdd(store *storage.KBStorage, args []string) {
 	fs := flag.NewFlagSet("kb add", flag.ExitOnError)
 	flags := registerKBFlags(fs)
 	fs.Parse(args)
+	noStrayArgs(fs)
 
 	if flags.category == "" {
 		log.Fatal("Error: --category is required")
@@ -184,7 +184,7 @@ func cmdKBAdd(store *storage.KBStorage, args []string) {
 		entry = models.NewProfileEntry(flags.category, data, flags.source)
 	} else {
 		if flags.data != "" {
-			log.Fatalf("Error: --data is only for profile categories; %s is a context category, use --content", flags.category)
+			log.Fatalf("Error: --data is only for profile categories (%s); %s is a context category, use --content", strings.Join(profileCategories, ", "), flags.category)
 		}
 		if flags.content == "" {
 			log.Fatalf("Error: --content is required for the %s category", flags.category)
@@ -202,7 +202,13 @@ func cmdKBAdd(store *storage.KBStorage, args []string) {
 	fmt.Printf("Category: %s\n", entry.Category)
 }
 
-func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
+func cmdKBUpdate(store *storage.KBStorage, args []string) {
+	fs := flag.NewFlagSet("kb update", flag.ExitOnError)
+	flags := registerKBFlags(fs)
+	id, args := idArg(fs, "Usage: bragger kb update <id> [flags]", args)
+	fs.Parse(args)
+	noStrayArgs(fs)
+
 	entry, err := store.Get(id)
 	if errors.Is(err, os.ErrNotExist) {
 		log.Fatalf("Entry not found: %s", id)
@@ -210,10 +216,6 @@ func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
 	if err != nil {
 		log.Fatal(err)
 	}
-
-	fs := flag.NewFlagSet("kb update", flag.ExitOnError)
-	flags := registerKBFlags(fs)
-	fs.Parse(args)
 
 	if fs.NFlag() == 0 {
 		log.Fatal("Error: at least one flag required for update")
@@ -273,7 +275,12 @@ func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
 	fmt.Printf("Category: %s\n", entry.Category)
 }
 
-func cmdKBRemove(store *storage.KBStorage, id string) {
+func cmdKBRemove(store *storage.KBStorage, args []string) {
+	fs := flag.NewFlagSet("kb remove", flag.ExitOnError)
+	id, args := idArg(fs, "Usage: bragger kb remove <id>", args)
+	fs.Parse(args)
+	noStrayArgs(fs)
+
 	entry, err := store.Get(id)
 	if errors.Is(err, os.ErrNotExist) {
 		log.Fatalf("Entry not found: %s", id)
