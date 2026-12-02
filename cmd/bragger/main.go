@@ -132,16 +132,20 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Stop on an outdated workspace (skip for init/upgrade/help/version)
 	cmd := os.Args[1]
-	if cmd != "init" && cmd != "upgrade" && cmd != "help" && cmd != "version" {
+	switch cmd {
+	case "add", "list", "show", "update", "remove", "stats", "note", "kb":
 		requireCurrentWorkspace()
-		switch cmd {
-		case "add", "list", "show", "update", "remove", "stats", "note":
-			if err := runAutoClose(storage.New(""), time.Now()); err != nil {
-				fmt.Fprintf(os.Stderr, "Error closing quiet applications: %v\n", err)
-				os.Exit(1)
-			}
+	}
+	switch cmd {
+	case "add", "list", "show", "update", "remove", "stats", "note":
+		skipID := ""
+		if (cmd == "update" || cmd == "note" || cmd == "remove") && len(os.Args) > 2 && !strings.HasPrefix(os.Args[2], "-") {
+			skipID = os.Args[2]
+		}
+		if err := runAutoClose(storage.New(""), time.Now(), skipID); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
 		}
 	}
 
@@ -459,7 +463,8 @@ func cmdShow(store *storage.Storage, args []string) {
 		date := e.At.Format("2006-01-02")
 		switch {
 		case e.Note != "":
-			fmt.Printf("  %s  note: %s\n", date, e.Note)
+			prefix := fmt.Sprintf("  %s  note: ", date)
+			fmt.Printf("%s%s\n", prefix, strings.ReplaceAll(e.Note, "\n", "\n"+strings.Repeat(" ", len(prefix))))
 		case e.Auto:
 			fmt.Printf("  %s  %s (auto: no change in 30 days)\n", date, e.Status)
 		default:
@@ -473,15 +478,17 @@ func cmdShow(store *storage.Storage, args []string) {
 }
 
 func cmdNote(store *storage.Storage, args []string) {
-	fs := flag.NewFlagSet("note", flag.ExitOnError)
-	id, err := parseIDArgs(fs, args)
-	text := strings.TrimSpace(strings.Join(fs.Args(), " "))
-	if err != nil || text == "" {
+	text := ""
+	if len(args) > 0 {
+		text = strings.TrimSpace(strings.Join(args[1:], " "))
+	}
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") || text == "" {
 		fmt.Println("Usage: bragger note <id> <text...>")
 		os.Exit(1)
 	}
+	id := args[0]
 
-	err = store.Update(id, func(a *models.Application) {
+	err := store.Update(id, func(a *models.Application) {
 		a.AddNote(text, time.Now())
 	})
 	if errors.Is(err, os.ErrNotExist) {
@@ -640,6 +647,8 @@ func cmdVersion() {
 	workspaceVersion := strings.TrimSpace(string(versionBytes))
 	if workspaceVersion == templates.Version {
 		fmt.Printf("Workspace version: v%s (up to date)\n", workspaceVersion)
+	} else if workspaceIsNewer(workspaceVersion) {
+		fmt.Printf("Workspace version: v%s\n%s\n", workspaceVersion, workspaceNewerMessage(workspaceVersion))
 	} else {
 		fmt.Printf("Workspace version: v%s (outdated, run 'bragger upgrade')\n", workspaceVersion)
 	}
@@ -833,10 +842,13 @@ func requireCurrentWorkspace() {
 	os.Exit(1)
 }
 
-func exitWorkspaceNewer(ws string) {
-	fmt.Fprintf(os.Stderr,
-		"This workspace was set up by bragger v%s, which is newer than this bragger (v%s). Install bragger v%s or newer.\n",
+func workspaceNewerMessage(ws string) string {
+	return fmt.Sprintf("This workspace was set up by bragger v%s, which is newer than this bragger (v%s). Install bragger v%s or newer.",
 		ws, templates.Version, ws)
+}
+
+func exitWorkspaceNewer(ws string) {
+	fmt.Fprintln(os.Stderr, workspaceNewerMessage(ws))
 	os.Exit(1)
 }
 

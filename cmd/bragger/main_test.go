@@ -1583,3 +1583,118 @@ func TestCLIUpgradeRefusesInvalidStatus(t *testing.T) {
 		t.Error("applications.jsonl was modified")
 	}
 }
+
+func quietAppLine(id, company string, daysAgo int) string {
+	at := time.Now().UTC().AddDate(0, 0, -daysAgo).Format(time.RFC3339)
+	return `{"id":"` + id + `","company":"` + company + `","role":"Dev","status":"applied","date_applied":"2026-01-01","created_at":"` + at + `","updated_at":"` + at + `"}`
+}
+
+func TestCLIAutoCloseSkipsTargetApplication(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeRawApps(t, workDir, quietAppLine("app-aaaa0001", "Acme", 40), quietAppLine("app-aaaa0002", "Globex", 40))
+
+	_, stderr, err := runAppSplit(t, workDir, "update", "app-aaaa0001", "--status", "interviewing")
+	if err != nil {
+		t.Fatalf("update failed: %v\n%s", err, stderr)
+	}
+	if strings.Contains(stderr, "app-aaaa0001") {
+		t.Errorf("target was auto-closed:\n%s", stderr)
+	}
+	if !strings.Contains(stderr, "Closed 1 application as no-response (no change in 30+ days): app-aaaa0002") {
+		t.Errorf("other quiet app should still close:\n%s", stderr)
+	}
+
+	stdout, _, _ := runAppSplit(t, workDir, "show", "app-aaaa0001", "--json")
+	var app models.Application
+	mustJSON(t, stdout, &app)
+	if len(app.History) != 1 || app.History[0].Status != models.StatusInterviewing || app.History[0].Auto {
+		t.Errorf("history = %+v, want one interviewing event", app.History)
+	}
+}
+
+func TestCLIAutoCloseSkipsNoteTarget(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeRawApps(t, workDir, quietAppLine("app-aaaa0001", "Acme", 40))
+
+	_, stderr, err := runAppSplit(t, workDir, "note", "app-aaaa0001", "- called the recruiter")
+	if err != nil {
+		t.Fatalf("note failed: %v\n%s", err, stderr)
+	}
+	if strings.Contains(stderr, "Closed") {
+		t.Errorf("target was auto-closed:\n%s", stderr)
+	}
+	out, _ := runApp(t, workDir, "show", "app-aaaa0001")
+	if !strings.Contains(out, "note: - called the recruiter") {
+		t.Errorf("note missing:\n%s", out)
+	}
+}
+
+func TestCLINoteUsage(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	for _, args := range [][]string{{"note"}, {"note", "-x", "text"}, {"note", "app-aaaa0001"}} {
+		out, err := runApp(t, workDir, args...)
+		if err == nil || !strings.Contains(out, "Usage: bragger note") {
+			t.Errorf("%v: err=%v output=%s", args, err, out)
+		}
+	}
+}
+
+func TestCLIShowIndentsMultilineNote(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir)
+	if out, err := runApp(t, workDir, "note", id, "first line\nsecond line"); err != nil {
+		t.Fatalf("note failed: %v\n%s", err, out)
+	}
+	out, _ := runApp(t, workDir, "show", id)
+	var lines []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "note: first line") || strings.Contains(l, "second line") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != 2 || strings.Index(lines[0], "first line") != strings.Index(lines[1], "second line") {
+		t.Errorf("continuation not aligned: %q", lines)
+	}
+}
+
+func TestCLIVersionNewerWorkspace(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeWorkspace(t, workDir, "0.10.0", "")
+	out, err := runApp(t, workDir, "version")
+	if err != nil {
+		t.Fatalf("version failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Install bragger v0.10.0 or newer.") || strings.Contains(out, "outdated") {
+		t.Errorf("unexpected output: %s", out)
+	}
+}
+
+func TestCLIGateSkipsNonWorkspaceCommands(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeWorkspace(t, workDir, "0.4.0", "")
+	for _, cmd := range []string{"--help", "-h", "bogus"} {
+		out, _ := runApp(t, workDir, cmd)
+		if strings.Contains(out, "bragger upgrade' first") {
+			t.Errorf("%s printed the upgrade message: %s", cmd, out)
+		}
+	}
+	if out, err := runApp(t, workDir, "kb", "list"); err == nil || !strings.Contains(out, "bragger upgrade' first") {
+		t.Errorf("kb should be gated, err=%v output=%s", err, out)
+	}
+}
+
+func TestCLILoadErrorKeepsOwnWords(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeRawApps(t, workDir, `{"id":"app-aaaa0001",}`)
+	_, stderr, err := runAppSplit(t, workDir, "list")
+	if err == nil || !strings.HasPrefix(stderr, "Error: applications.jsonl line 1: invalid JSON") || strings.Contains(stderr, "closing quiet") {
+		t.Errorf("err=%v stderr=%s", err, stderr)
+	}
+}

@@ -29,7 +29,7 @@ Never edit `applications.jsonl` or `candidate-kb.jsonl` directly. bragger refuse
   "history": [
     {"at": "2025-01-20T10:00:00Z", "status": "interviewing"},
     {"at": "2025-01-22T09:30:00Z", "note": "Phone screen went well"},
-    {"at": "2025-02-20T00:00:00Z", "status": "rejected", "auto": true}
+    {"at": "2025-02-20T00:00:00Z", "status": "no-response", "auto": true}
   ],
   "created_at": "...",
   "updated_at": "..."

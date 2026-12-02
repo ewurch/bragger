@@ -12,12 +12,19 @@ import (
 
 // runAutoClose closes quiet applied applications as no-response, saves once if
 // any closed, and tells the user on stderr so stdout stays clean for --json.
-func runAutoClose(store *storage.Storage, now time.Time) error {
+// The application skipID, the one the running command targets, is left alone.
+func runAutoClose(store *storage.Storage, now time.Time, skipID string) error {
 	apps, err := store.Load()
 	if err != nil {
 		return err
 	}
-	closed := models.AutoClose(apps, now)
+	var candidates []*models.Application
+	for _, a := range apps {
+		if a.ID != skipID {
+			candidates = append(candidates, a)
+		}
+	}
+	closed := models.AutoClose(candidates, now)
 	if len(closed) == 0 {
 		return nil
 	}

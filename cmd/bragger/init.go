@@ -283,7 +283,10 @@ func cmdUpgrade() {
 	}
 
 	// Update version file
-	os.WriteFile(versionFile, []byte(templates.Version), 0644)
+	if err := os.WriteFile(versionFile, []byte(templates.Version), 0644); err != nil {
+		fmt.Fprintf(os.Stderr, "Error writing .bragger/version: %v\n", err)
+		os.Exit(1)
+	}
 
 	// Print results
 	fmt.Printf("Backed up to: %s\n\n", backupDir)
