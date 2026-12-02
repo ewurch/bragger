@@ -1,34 +1,21 @@
 package storage
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/ewurch/bragger/internal/models"
 )
 
-func setupKBTestStorage(t *testing.T) (*KBStorage, string, func()) {
+func setupKBTestStorage(t *testing.T) (*KBStorage, string) {
 	t.Helper()
 
-	tmpDir, err := os.MkdirTemp("", "kb-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-
-	filePath := filepath.Join(tmpDir, "test-kb.jsonl")
-	store := NewKBStorage(filePath)
-
-	cleanup := func() {
-		os.RemoveAll(tmpDir)
-	}
-
-	return store, filePath, cleanup
+	filePath := filepath.Join(t.TempDir(), "test-kb.jsonl")
+	return NewKBStorage(filePath), filePath
 }
 
 func TestKBStorageAddAndLoad(t *testing.T) {
-	store, _, cleanup := setupKBTestStorage(t)
-	defer cleanup()
+	store, _ := setupKBTestStorage(t)
 
 	entry := models.NewProfileEntry("contact", map[string]any{
 		"name":  "John Doe",

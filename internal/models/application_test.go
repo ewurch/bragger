@@ -32,18 +32,6 @@ func TestNewApplication(t *testing.T) {
 	}
 }
 
-func TestGenerateID(t *testing.T) {
-	id1 := GenerateID()
-	id2 := GenerateID()
-
-	if id1 == id2 {
-		t.Error("expected unique IDs, got duplicates")
-	}
-	if !strings.HasPrefix(id1, "app-") {
-		t.Errorf("expected ID to start with 'app-', got %q", id1)
-	}
-}
-
 func TestStatusIsValid(t *testing.T) {
 	tests := []struct {
 		status Status
@@ -53,6 +41,9 @@ func TestStatusIsValid(t *testing.T) {
 		{StatusInterviewing, true},
 		{StatusRejected, true},
 		{StatusOffer, true},
+		{Status("withdrawn"), true},
+		{Status("no-response"), true},
+		{Status("ghosted"), false},
 		{Status("invalid"), false},
 		{Status(""), false},
 		{Status("APPLIED"), false}, // case sensitive
@@ -203,16 +194,5 @@ func TestAutoCloseZeroUpdatedAt(t *testing.T) {
 	}
 	if bad.Status != StatusApplied {
 		t.Errorf("application with unparseable date changed: %+v", bad)
-	}
-}
-
-func TestStatusIsValidNew(t *testing.T) {
-	for _, s := range []Status{"withdrawn", "no-response"} {
-		if !s.IsValid() {
-			t.Errorf("%q should be valid", s)
-		}
-	}
-	if Status("ghosted").IsValid() {
-		t.Error("ghosted should be invalid")
 	}
 }

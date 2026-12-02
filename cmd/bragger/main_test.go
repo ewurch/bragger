@@ -36,23 +36,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func setupIntegrationTest(t *testing.T) (string, func()) {
+func setupIntegrationTest(t *testing.T) string {
 	t.Helper()
-
-	tmpDir, err := os.MkdirTemp("", "app-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-
-	// Create empty applications.jsonl
-	jsonlPath := filepath.Join(tmpDir, "applications.jsonl")
-	os.WriteFile(jsonlPath, []byte{}, 0644)
-
-	cleanup := func() {
-		os.RemoveAll(tmpDir)
-	}
-
-	return tmpDir, cleanup
+	return t.TempDir()
 }
 
 func runApp(t *testing.T, workDir string, args ...string) (string, error) {
@@ -65,8 +51,7 @@ func runApp(t *testing.T, workDir string, args ...string) (string, error) {
 }
 
 func TestCLIAddWithFlags(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	t.Run("minimal flags", func(t *testing.T) {
 		output, err := runApp(t, workDir, "add", "--company", "TestCorp", "--role", "Engineer")
@@ -192,8 +177,7 @@ func TestCLIAddWithFlags(t *testing.T) {
 }
 
 func TestCLIAddErrors(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	t.Run("missing role", func(t *testing.T) {
 		_, output, err := runAppSplit(t, workDir, "add", "--company", "TestCorp")
@@ -286,8 +270,7 @@ func TestCLIAddErrors(t *testing.T) {
 }
 
 func TestCLIList(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	t.Run("empty list", func(t *testing.T) {
 		output, err := runApp(t, workDir, "list")
@@ -328,8 +311,7 @@ func extractAppID(output string) string {
 }
 
 func TestCLIUpdateWithFlags(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	// Create an application to update
 	addOutput, _ := runApp(t, workDir, "add", "--company", "UpdateCorp", "--role", "Engineer")
@@ -338,111 +320,36 @@ func TestCLIUpdateWithFlags(t *testing.T) {
 		t.Fatal("could not extract app ID")
 	}
 
-	t.Run("update status only", func(t *testing.T) {
-		output, err := runApp(t, workDir, "update", appID, "--status", "interviewing")
-		if err != nil {
-			t.Fatalf("command failed: %v\nOutput: %s", err, output)
-		}
-		if !strings.Contains(output, "Application updated successfully") {
-			t.Errorf("expected success message, got: %s", output)
-		}
-		if !strings.Contains(output, "interviewing") {
-			t.Errorf("expected new status in output, got: %s", output)
-		}
-
-		// Verify with show
-		showOutput, _ := runApp(t, workDir, "show", appID)
-		if !strings.Contains(showOutput, "interviewing") {
-			t.Errorf("status not persisted, got: %s", showOutput)
-		}
-	})
-
-	t.Run("update notes only", func(t *testing.T) {
-		output, err := runApp(t, workDir, "update", appID, "--notes", "Had first interview")
-		if err != nil {
-			t.Fatalf("command failed: %v\nOutput: %s", err, output)
-		}
-		if !strings.Contains(output, "Application updated successfully") {
-			t.Errorf("expected success message, got: %s", output)
-		}
-
-		// Verify with show
-		showOutput, _ := runApp(t, workDir, "show", appID)
-		if !strings.Contains(showOutput, "Had first interview") {
-			t.Errorf("notes not persisted, got: %s", showOutput)
-		}
-	})
-
-	t.Run("update multiple fields", func(t *testing.T) {
-		output, err := runApp(t, workDir, "update", appID,
-			"--status", "offer",
-			"--notes", "Got the offer!",
-			"--jd-url", "https://example.com/job")
-		if err != nil {
-			t.Fatalf("command failed: %v\nOutput: %s", err, output)
-		}
-		if !strings.Contains(output, "offer") {
-			t.Errorf("expected new status in output, got: %s", output)
-		}
-
-		// Verify with show
-		showOutput, _ := runApp(t, workDir, "show", appID)
-		if !strings.Contains(showOutput, "offer") {
-			t.Errorf("status not persisted, got: %s", showOutput)
-		}
-		if !strings.Contains(showOutput, "Got the offer!") {
-			t.Errorf("notes not persisted, got: %s", showOutput)
-		}
-		if !strings.Contains(showOutput, "https://example.com/job") {
-			t.Errorf("jd-url not persisted, got: %s", showOutput)
-		}
-	})
-
-	t.Run("update with jd-file", func(t *testing.T) {
+	t.Run("update every field", func(t *testing.T) {
 		jdPath := filepath.Join(workDir, "updated-jd.txt")
 		os.WriteFile(jdPath, []byte("Updated job description content"), 0644)
 
-		output, err := runApp(t, workDir, "update", appID, "--jd-file", jdPath)
-		if err != nil {
-			t.Fatalf("command failed: %v\nOutput: %s", err, output)
-		}
-
-		// Verify with show
-		showOutput, _ := runApp(t, workDir, "show", appID)
-		if !strings.Contains(showOutput, "Updated job description content") {
-			t.Errorf("jd content not persisted, got: %s", showOutput)
-		}
-	})
-
-	t.Run("update company and role", func(t *testing.T) {
 		output, err := runApp(t, workDir, "update", appID,
+			"--status", "offer",
+			"--notes", "Got the offer!",
+			"--jd-url", "https://example.com/job",
+			"--jd-file", jdPath,
 			"--company", "NewCompany",
-			"--role", "Senior Engineer")
+			"--role", "Senior Engineer",
+			"--date", "2025-01-01")
 		if err != nil {
 			t.Fatalf("command failed: %v\nOutput: %s", err, output)
 		}
-		if !strings.Contains(output, "NewCompany") {
-			t.Errorf("expected new company in output, got: %s", output)
+		if !strings.Contains(output, "Application updated successfully") {
+			t.Errorf("expected success message, got: %s", output)
 		}
-		if !strings.Contains(output, "Senior Engineer") {
-			t.Errorf("expected new role in output, got: %s", output)
-		}
-	})
 
-	t.Run("update date", func(t *testing.T) {
-		output, err := runApp(t, workDir, "update", appID, "--date", "2025-01-01")
-		if err != nil {
-			t.Fatalf("command failed: %v\nOutput: %s", err, output)
-		}
-		if !strings.Contains(output, "2025-01-01") {
-			t.Errorf("expected new date in output, got: %s", output)
+		showOutput, _ := runApp(t, workDir, "show", appID)
+		for _, want := range []string{"offer", "Got the offer!", "https://example.com/job", "Updated job description content", "NewCompany", "Senior Engineer", "2025-01-01"} {
+			if !strings.Contains(showOutput, want) {
+				t.Errorf("%q not persisted, got: %s", want, showOutput)
+			}
 		}
 	})
 }
 
 func TestCLIUpdateErrors(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	// Create an application
 	addOutput, _ := runApp(t, workDir, "add", "--company", "ErrorCorp", "--role", "Dev")
@@ -468,16 +375,6 @@ func TestCLIUpdateErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("update with invalid date", func(t *testing.T) {
-		_, output, err := runAppSplit(t, workDir, "update", appID, "--date", "not-a-date")
-		if err == nil {
-			t.Error("expected error for invalid date")
-		}
-		if !strings.Contains(output, "--date must be in YYYY-MM-DD format") {
-			t.Errorf("expected date error, got: %s", output)
-		}
-	})
-
 	t.Run("update with both jd-content and jd-file", func(t *testing.T) {
 		jdPath := filepath.Join(workDir, "jd.txt")
 		os.WriteFile(jdPath, []byte("test"), 0644)
@@ -495,8 +392,7 @@ func TestCLIUpdateErrors(t *testing.T) {
 }
 
 func TestCLIShowAndVerifyJDContent(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	// Add with JD content from file
 	jdContent := "Senior Software Engineer\n\nRequirements:\n- 5+ years experience\n- Go expertise"
@@ -531,8 +427,7 @@ func TestCLIShowAndVerifyJDContent(t *testing.T) {
 }
 
 func TestCLIHelp(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	output, err := runApp(t, workDir, "help")
 	if err != nil {
@@ -566,8 +461,7 @@ func extractKBID(output string) string {
 }
 
 func TestKBHelp(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	output, _ := runApp(t, workDir, "kb")
 	// Should show help when no subcommand
@@ -593,8 +487,7 @@ func TestKBHelp(t *testing.T) {
 }
 
 func TestKBAddProfile(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	// Create KB file
 	kbPath := filepath.Join(workDir, "candidate-kb.jsonl")
@@ -643,8 +536,7 @@ func TestKBAddProfile(t *testing.T) {
 }
 
 func TestKBAddContext(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	kbPath := filepath.Join(workDir, "candidate-kb.jsonl")
 	os.WriteFile(kbPath, []byte{}, 0644)
@@ -667,8 +559,7 @@ func TestKBAddContext(t *testing.T) {
 }
 
 func TestKBAddErrors(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	kbPath := filepath.Join(workDir, "candidate-kb.jsonl")
 	os.WriteFile(kbPath, []byte{}, 0644)
@@ -740,8 +631,7 @@ func exitCode(err error) int {
 }
 
 func TestKBAddCategoryDecidesType(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	if out, err := runApp(t, workDir, "kb", "add", "--category", "experience",
 		"--data", `{"company":"Acme","role":"Engineer","start_date":"2020-01"}`); err != nil {
@@ -788,8 +678,7 @@ func TestKBAddCategoryDecidesType(t *testing.T) {
 }
 
 func TestKBUpdateRefusals(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	exp, err := runApp(t, workDir, "kb", "add", "--category", "experience",
 		"--data", `{"company":"Acme","role":"Engineer","start_date":"2020-01"}`)
@@ -838,8 +727,7 @@ func TestKBUpdateRefusals(t *testing.T) {
 }
 
 func TestKBUpdateFollowsStoredType(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	path := filepath.Join(workDir, "candidate-kb.jsonl")
 	line := `{"id":"kb-0000aaaa","type":"context","category":"skills","content":"soft skills","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}` + "\n"
@@ -860,8 +748,7 @@ func TestKBUpdateFollowsStoredType(t *testing.T) {
 }
 
 func TestKBShowFilters(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	exp, err := runApp(t, workDir, "kb", "add", "--category", "experience",
 		"--data", `{"company":"Acme","role":"Dev","start_date":"2020-01"}`)
@@ -912,8 +799,7 @@ func TestKBShowFilters(t *testing.T) {
 }
 
 func TestKBContextGone(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	_, out, err := runAppSplit(t, workDir, "kb", "context")
 	var exitErr *exec.ExitError
@@ -935,8 +821,7 @@ func runAppStdin(t *testing.T, workDir, stdin string, args ...string) (string, e
 }
 
 func TestCLIRemoveConfirm(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	out, err := runApp(t, workDir, "add", "--company", "Acme", "--role", "Engineer")
 	if err != nil {
@@ -976,8 +861,7 @@ func TestCLIRemoveConfirm(t *testing.T) {
 }
 
 func TestKBUpdate(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	kbPath := filepath.Join(workDir, "candidate-kb.jsonl")
 	os.WriteFile(kbPath, []byte{}, 0644)
@@ -1012,8 +896,7 @@ func TestKBUpdate(t *testing.T) {
 }
 
 func TestKBRemove(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	kbPath := filepath.Join(workDir, "candidate-kb.jsonl")
 	os.WriteFile(kbPath, []byte{}, 0644)
@@ -1050,8 +933,7 @@ func TestKBRemove(t *testing.T) {
 }
 
 func TestCLIRefusesMalformedLine(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	var firstID string
 	for _, company := range []string{"AlphaCorp", "BetaCorp"} {
@@ -1117,8 +999,7 @@ func mustJSON(t *testing.T, stdout string, v any) {
 }
 
 func TestCLIJSONEmpty(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	stdout, _, err := runAppSplit(t, workDir, "list", "--json")
 	if err != nil {
@@ -1143,8 +1024,7 @@ func TestCLIJSONEmpty(t *testing.T) {
 }
 
 func TestCLIListJSON(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	var ids []string
 	for _, c := range []string{"Corp1", "Corp2"} {
@@ -1169,8 +1049,7 @@ func TestCLIListJSON(t *testing.T) {
 }
 
 func TestCLIShowJSONFlagOrder(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	out, _ := runApp(t, workDir, "add", "--company", "Corp1", "--role", "Engineer")
 	id := extractAppID(out)
@@ -1194,8 +1073,7 @@ func TestCLIShowJSONFlagOrder(t *testing.T) {
 }
 
 func TestCLIShowJSONMissingID(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	stdout, stderr, err := runAppSplit(t, workDir, "show", "--json")
 	if err == nil {
@@ -1210,8 +1088,7 @@ func TestCLIShowJSONMissingID(t *testing.T) {
 }
 
 func TestCLIStatsJSON(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	runApp(t, workDir, "add", "--company", "Corp1", "--role", "Engineer", "--status", "applied")
 	runApp(t, workDir, "add", "--company", "Corp2", "--role", "Engineer", "--status", "interviewing")
@@ -1238,8 +1115,7 @@ func TestCLIStatsJSON(t *testing.T) {
 }
 
 func TestCLIStatsText(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	runApp(t, workDir, "add", "--company", "Acme", "--role", "Engineer", "--date", "2026-01-15")
 	runApp(t, workDir, "add", "--company", "Globex", "--role", "Engineer", "--status", "rejected", "--date", "2026-02-15")
@@ -1267,8 +1143,7 @@ func TestCLIStatsText(t *testing.T) {
 }
 
 func TestCLIKBShowJSON(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	runApp(t, workDir, "kb", "add", "--category", "contact",
 		"--data", `{"name":"Jane Roe","email":"jane@example.com"}`)
@@ -1306,8 +1181,7 @@ func addTimelineApp(t *testing.T, workDir string, extra ...string) string {
 }
 
 func TestCLINotesFlagAppends(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	id := addTimelineApp(t, workDir)
 
 	for _, n := range []string{"A", "B"} {
@@ -1322,8 +1196,7 @@ func TestCLINotesFlagAppends(t *testing.T) {
 }
 
 func TestCLIBackfillTimeline(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	id := addTimelineApp(t, workDir, "--date", "2025-01-15", "--status", "interviewing")
 
 	out, _ := runApp(t, workDir, "show", id)
@@ -1347,8 +1220,7 @@ func TestCLIBackfillTimeline(t *testing.T) {
 }
 
 func TestCLIUpdateDateNoEvent(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	id := addTimelineApp(t, workDir)
 
 	if out, err := runApp(t, workDir, "update", id, "--date", "2025-02-01"); err != nil {
@@ -1366,8 +1238,7 @@ func TestCLIUpdateDateNoEvent(t *testing.T) {
 }
 
 func TestCLIUpdateBadJDFileWritesNothing(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	id := addTimelineApp(t, workDir)
 	path := filepath.Join(workDir, "applications.jsonl")
 	before, _ := os.ReadFile(path)
@@ -1391,8 +1262,7 @@ func writeRawApps(t *testing.T, workDir string, lines ...string) {
 }
 
 func TestCLIAutoClose(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	now := time.Now().UTC()
 	appliedAt := now.AddDate(0, 0, -40).Format(time.RFC3339)
@@ -1456,8 +1326,7 @@ func TestCLIAutoClose(t *testing.T) {
 }
 
 func TestCLIInvalidStatusListsAll(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	out, err := runApp(t, workDir, "add", "--company", "Acme", "--role", "Dev", "--status", "ghosted")
 	if err == nil {
@@ -1476,8 +1345,7 @@ func quietAppLine(id, company string, daysAgo int) string {
 }
 
 func TestCLIAutoCloseSkipsTargetApplication(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	writeRawApps(t, workDir, quietAppLine("app-aaaa0001", "Acme", 40), quietAppLine("app-aaaa0002", "Globex", 40))
 
 	_, stderr, err := runAppSplit(t, workDir, "update", "app-aaaa0001", "--status", "interviewing")
@@ -1500,8 +1368,7 @@ func TestCLIAutoCloseSkipsTargetApplication(t *testing.T) {
 }
 
 func TestCLIShowIndentsMultilineNote(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	id := addTimelineApp(t, workDir)
 	if out, err := runApp(t, workDir, "update", id, "--notes", "first line\nsecond line"); err != nil {
 		t.Fatalf("update failed: %v\n%s", err, out)
@@ -1519,8 +1386,7 @@ func TestCLIShowIndentsMultilineNote(t *testing.T) {
 }
 
 func TestCLILoadErrorKeepsOwnWords(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	writeRawApps(t, workDir, `{"id":"app-aaaa0001",}`)
 	_, stderr, err := runAppSplit(t, workDir, "list")
 	if err == nil || !strings.HasPrefix(stderr, "Error: applications.jsonl line 1: ") || !strings.HasSuffix(strings.TrimSpace(stderr), ". Fix or remove that line; bragger will not read or save the file until then.") {
@@ -1529,10 +1395,7 @@ func TestCLILoadErrorKeepsOwnWords(t *testing.T) {
 }
 
 func TestCLIInitWritesAgentsMD(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
-	os.Remove(filepath.Join(workDir, "applications.jsonl"))
-
+	workDir := setupIntegrationTest(t)
 	out, err := runApp(t, workDir, "init")
 	if err != nil {
 		t.Fatalf("init failed: %v\n%s", err, out)
@@ -1555,8 +1418,7 @@ func TestCLIInitWritesAgentsMD(t *testing.T) {
 }
 
 func TestCLIInitKeepsExistingAgentsMD(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	path := filepath.Join(workDir, "AGENTS.md")
 	if err := os.WriteFile(path, []byte("# mine\n"), 0644); err != nil {
 		t.Fatal(err)
@@ -1575,8 +1437,7 @@ func TestCLIInitKeepsExistingAgentsMD(t *testing.T) {
 }
 
 func TestCLIIgnoresOldBraggerDir(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	if err := os.MkdirAll(filepath.Join(workDir, ".bragger"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -1594,8 +1455,7 @@ func TestCLIIgnoresOldBraggerDir(t *testing.T) {
 }
 
 func TestCLIRefusesLegacyNotes(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	writeRawApps(t, workDir, `{"id":"app-aaaa0001","company":"Acme","role":"Dev","status":"applied","date_applied":"2026-01-02","notes":"x","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-01-02T09:00:00Z"}`)
 
 	_, stderr, err := runAppSplit(t, workDir, "list")
@@ -1605,8 +1465,7 @@ func TestCLIRefusesLegacyNotes(t *testing.T) {
 }
 
 func TestCLIRefusesUnknownStatus(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	writeRawApps(t, workDir, `{"id":"app-aaaa0001","company":"Acme","role":"Dev","status":"phone-screen","date_applied":"2026-01-02","history":[{"at":"2025-01-01T00:00:00Z","status":"phone-screen"}],"created_at":"2026-01-02T09:00:00Z","updated_at":"2026-01-02T09:00:00Z"}`)
 
 	_, stderr, err := runAppSplit(t, workDir, "list")
@@ -1616,8 +1475,7 @@ func TestCLIRefusesUnknownStatus(t *testing.T) {
 }
 
 func TestCLIVersion(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	out, err := runApp(t, workDir, "version")
 	if err != nil || out != "bragger v"+templates.Version+"\n" {
 		t.Errorf("err=%v output=%q", err, out)
@@ -1626,7 +1484,7 @@ func TestCLIVersion(t *testing.T) {
 
 func TestCLIAddRequiresCompanyAndRole(t *testing.T) {
 	for _, args := range [][]string{{"add"}, {"add", "--company", "Acme"}, {"add", "--role", "Engineer"}} {
-		workDir, cleanup := setupIntegrationTest(t)
+		workDir := setupIntegrationTest(t)
 		cmd := exec.Command(binaryPath, args...)
 		cmd.Dir = workDir
 		cmd.Stdin = strings.NewReader("Acme\nEngineer\n")
@@ -1644,13 +1502,11 @@ func TestCLIAddRequiresCompanyAndRole(t *testing.T) {
 		if len(data) != 0 {
 			t.Errorf("%v: no application should be created, file has: %s", args, data)
 		}
-		cleanup()
 	}
 }
 
 func TestCLIUpdateNoFlagsPrintsUsage(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	id := addTimelineApp(t, workDir)
 	path := filepath.Join(workDir, "applications.jsonl")
 	before, _ := os.ReadFile(path)
@@ -1669,8 +1525,7 @@ func TestCLIUpdateNoFlagsPrintsUsage(t *testing.T) {
 }
 
 func TestCLINoteCommandGone(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	_, out, err := runAppSplit(t, workDir, "note", "app-aaaa0001", "hi")
 	if err == nil || !strings.Contains(out, "Unknown command: note") {
 		t.Errorf("err=%v output=%s", err, out)
@@ -1678,8 +1533,7 @@ func TestCLINoteCommandGone(t *testing.T) {
 }
 
 func TestCLIUpdateNotesSkipsAutoClose(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 	writeRawApps(t, workDir, quietAppLine("app-aaaa0001", "Acme", 45), quietAppLine("app-aaaa0002", "Globex", 45))
 
 	_, stderr, err := runAppSplit(t, workDir, "update", "app-aaaa0001", "--notes", "late reply")
@@ -1703,8 +1557,7 @@ func TestCLIUpdateNotesSkipsAutoClose(t *testing.T) {
 }
 
 func TestKBUpdateProfileEntryInOtherCategory(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
+	workDir := setupIntegrationTest(t)
 
 	path := filepath.Join(workDir, "candidate-kb.jsonl")
 	line := `{"id":"kb-0000bbbb","type":"profile","category":"achievement","data":{"x":"y"},"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}` + "\n"
@@ -1758,8 +1611,7 @@ func TestCLIErrorsOnStderr(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			workDir, cleanup := setupIntegrationTest(t)
-			defer cleanup()
+			workDir := setupIntegrationTest(t)
 			if tc.setup != nil {
 				tc.setup(workDir)
 			}

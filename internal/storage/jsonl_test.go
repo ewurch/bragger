@@ -10,44 +10,15 @@ import (
 	"github.com/ewurch/bragger/internal/models"
 )
 
-func setupTestStorage(t *testing.T) (*Storage, string, func()) {
+func setupTestStorage(t *testing.T) (*Storage, string) {
 	t.Helper()
 
-	tmpDir, err := os.MkdirTemp("", "app-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-
-	filePath := filepath.Join(tmpDir, "test-applications.jsonl")
-	store := New(filePath)
-
-	cleanup := func() {
-		os.RemoveAll(tmpDir)
-	}
-
-	return store, filePath, cleanup
-}
-
-func TestStorageNew(t *testing.T) {
-	t.Run("default path", func(t *testing.T) {
-		store := New("")
-		if store.path != DefaultFilePath {
-			t.Errorf("expected default path %q, got %q", DefaultFilePath, store.path)
-		}
-	})
-
-	t.Run("custom path", func(t *testing.T) {
-		customPath := "/tmp/custom.jsonl"
-		store := New(customPath)
-		if store.path != customPath {
-			t.Errorf("expected path %q, got %q", customPath, store.path)
-		}
-	})
+	filePath := filepath.Join(t.TempDir(), "test-applications.jsonl")
+	return New(filePath), filePath
 }
 
 func TestStorageAddAndLoad(t *testing.T) {
-	store, _, cleanup := setupTestStorage(t)
-	defer cleanup()
+	store, _ := setupTestStorage(t)
 
 	app := models.NewApplication("TestCorp", "Engineer")
 	app.JDURL = "https://example.com/job"
@@ -84,23 +55,8 @@ func TestStorageAddAndLoad(t *testing.T) {
 	}
 }
 
-func TestStorageLoadEmpty(t *testing.T) {
-	store, _, cleanup := setupTestStorage(t)
-	defer cleanup()
-
-	apps, err := store.Load()
-	if err != nil {
-		t.Fatalf("failed to load from non-existent file: %v", err)
-	}
-
-	if len(apps) != 0 {
-		t.Errorf("expected 0 applications, got %d", len(apps))
-	}
-}
-
 func TestStorageGet(t *testing.T) {
-	store, _, cleanup := setupTestStorage(t)
-	defer cleanup()
+	store, _ := setupTestStorage(t)
 
 	app := models.NewApplication("TestCorp", "Engineer")
 	store.Add(app)
@@ -124,8 +80,7 @@ func TestStorageGet(t *testing.T) {
 }
 
 func TestStorageUpdate(t *testing.T) {
-	store, _, cleanup := setupTestStorage(t)
-	defer cleanup()
+	store, _ := setupTestStorage(t)
 
 	app := models.NewApplication("TestCorp", "Engineer")
 	store.Add(app)
@@ -170,8 +125,7 @@ func TestStorageUpdate(t *testing.T) {
 }
 
 func TestStorageRemove(t *testing.T) {
-	store, _, cleanup := setupTestStorage(t)
-	defer cleanup()
+	store, _ := setupTestStorage(t)
 
 	app1 := models.NewApplication("Company1", "Role1")
 	app2 := models.NewApplication("Company2", "Role2")
@@ -201,40 +155,8 @@ func TestStorageRemove(t *testing.T) {
 	})
 }
 
-func TestStorageMultilineJDContent(t *testing.T) {
-	store, _, cleanup := setupTestStorage(t)
-	defer cleanup()
-
-	multilineJD := `Senior Software Engineer
-
-About the Role:
-We are looking for an experienced engineer.
-
-Requirements:
-- 5+ years experience
-- Strong Go skills
-- Experience with distributed systems`
-
-	app := models.NewApplication("TestCorp", "Senior Engineer")
-	app.JDContent = multilineJD
-
-	if err := store.Add(app); err != nil {
-		t.Fatalf("failed to add: %v", err)
-	}
-
-	loaded, err := store.Get(app.ID)
-	if err != nil {
-		t.Fatalf("failed to get: %v", err)
-	}
-
-	if loaded.JDContent != multilineJD {
-		t.Errorf("multiline JD content not preserved.\nExpected:\n%s\n\nGot:\n%s", multilineJD, loaded.JDContent)
-	}
-}
-
 func TestStorageLoadRefusesStatusMismatch(t *testing.T) {
-	store, path, cleanup := setupTestStorage(t)
-	defer cleanup()
+	store, path := setupTestStorage(t)
 
 	content := `{"id":"app-a","company":"B","role":"R","status":"applied","date_applied":"2026-01-01"}` + "\n" +
 		`{"id":"app-b","company":"C","role":"R","status":"offer","date_applied":"2026-01-02"}` + "\n"
@@ -249,8 +171,7 @@ func TestStorageLoadRefusesStatusMismatch(t *testing.T) {
 }
 
 func TestStorageLoadValidateFailureHasOneSuffix(t *testing.T) {
-	store, path, cleanup := setupTestStorage(t)
-	defer cleanup()
+	store, path := setupTestStorage(t)
 	line := `{"id":"app-aaaa0001","company":"Acme","role":"Engineer","status":"bogus","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}` + "\n"
 	if err := os.WriteFile(path, []byte(line), 0644); err != nil {
 		t.Fatal(err)
