@@ -1,8 +1,6 @@
 package storage
 
 import (
-	"bufio"
-	"encoding/json"
 	"os"
 	"time"
 
@@ -23,48 +21,11 @@ func New(filePath string) *Storage {
 }
 
 func (s *Storage) Load() ([]*models.Application, error) {
-	file, err := os.Open(s.filePath)
-	if os.IsNotExist(err) {
-		return []*models.Application{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
-	var apps []*models.Application
-	scanner := bufio.NewScanner(file)
-
-	// Increase buffer size for large JD content
-	buf := make([]byte, 0, 1024*1024)
-	scanner.Buffer(buf, 10*1024*1024)
-
-	for scanner.Scan() {
-		var app models.Application
-		if err := json.Unmarshal(scanner.Bytes(), &app); err != nil {
-			continue // Skip malformed lines
-		}
-		apps = append(apps, &app)
-	}
-	return apps, scanner.Err()
+	return readJSONL[models.Application](s.filePath, nil)
 }
 
 func (s *Storage) Save(apps []*models.Application) error {
-	file, err := os.Create(s.filePath)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	for _, app := range apps {
-		data, err := json.Marshal(app)
-		if err != nil {
-			return err
-		}
-		file.Write(data)
-		file.WriteString("\n")
-	}
-	return nil
+	return writeJSONL(s.filePath, apps)
 }
 
 func (s *Storage) Add(app *models.Application) error {

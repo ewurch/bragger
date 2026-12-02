@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -670,8 +671,12 @@ func parseAndValidateProfileData(category models.ProfileCategory, jsonData strin
 
 func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
 	entry, err := store.Get(id)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		fmt.Printf("Entry not found: %s\n", id)
+		os.Exit(1)
+	}
+	if err != nil {
+		fmt.Println(err)
 		os.Exit(1)
 	}
 
@@ -727,8 +732,12 @@ func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
 
 func cmdKBRemove(store *storage.KBStorage, id string) {
 	entry, err := store.Get(id)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		fmt.Printf("Entry not found: %s\n", id)
+		os.Exit(1)
+	}
+	if err != nil {
+		fmt.Println(err)
 		os.Exit(1)
 	}
 

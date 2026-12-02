@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -362,8 +363,12 @@ func cmdList(store *storage.Storage) {
 
 func cmdShow(store *storage.Storage, id string) {
 	app, err := store.Get(id)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		fmt.Printf("Application not found: %s\n", id)
+		os.Exit(1)
+	}
+	if err != nil {
+		fmt.Println(err)
 		os.Exit(1)
 	}
 
@@ -396,8 +401,12 @@ func cmdShow(store *storage.Storage, id string) {
 
 func cmdUpdate(store *storage.Storage, id string, args []string) {
 	app, err := store.Get(id)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		fmt.Printf("Application not found: %s\n", id)
+		os.Exit(1)
+	}
+	if err != nil {
+		fmt.Println(err)
 		os.Exit(1)
 	}
 
@@ -489,8 +498,12 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 
 func cmdRemove(store *storage.Storage, id string) {
 	app, err := store.Get(id)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		fmt.Printf("Application not found: %s\n", id)
+		os.Exit(1)
+	}
+	if err != nil {
+		fmt.Println(err)
 		os.Exit(1)
 	}
 

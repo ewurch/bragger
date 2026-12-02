@@ -1,0 +1,129 @@
+package storage
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+type item struct {
+	ID string `json:"id"`
+	V  any    `json:"v,omitempty"`
+}
+
+func writeTemp(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "items.jsonl")
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestReadJSONLMissingFile(t *testing.T) {
+	items, err := readJSONL[item](filepath.Join(t.TempDir(), "none.jsonl"), nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(items) != 0 {
+		t.Errorf("expected 0 items, got %d", len(items))
+	}
+}
+
+func TestReadJSONLSkipsBlankLines(t *testing.T) {
+	path := writeTemp(t, "{\"id\":\"a\"}\n\n{\"id\":\"b\"}\n")
+	items, err := readJSONL[item](path, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(items) != 2 {
+		t.Errorf("expected 2 items, got %d", len(items))
+	}
+}
+
+func TestReadJSONLMalformedLine(t *testing.T) {
+	path := writeTemp(t, "{\"id\":\"a\"}\n{\"id\":\"b\"}\n{\"id\":\"c\",}\n")
+	_, err := readJSONL[item](path, nil)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, want := range []string{"items.jsonl", "line 3", "invalid JSON"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err, want)
+		}
+	}
+}
+
+func TestReadJSONLUnknownField(t *testing.T) {
+	path := writeTemp(t, "{\"id\":\"a\",\"extra\":1}\n")
+	_, err := readJSONL[item](path, nil)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, want := range []string{"line 1", `unknown field "extra"`, "written by a different bragger version or edited by hand"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err, want)
+		}
+	}
+}
+
+func TestReadJSONLCheckError(t *testing.T) {
+	path := writeTemp(t, "{\"id\":\"a\"}\n{\"id\":\"b\"}\n")
+	_, err := readJSONL(path, func(i *item) error {
+		if i.ID == "b" {
+			return errors.New("bad item")
+		}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, want := range []string{"line 2", "bad item"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err, want)
+		}
+	}
+}
+
+func TestWriteJSONLKeepsOriginalOnError(t *testing.T) {
+	path := writeTemp(t, "{\"id\":\"a\"}\n")
+	before, _ := os.ReadFile(path)
+
+	err := writeJSONL(path, []*item{{ID: "a"}, {ID: "b", V: make(chan int)}})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	after, _ := os.ReadFile(path)
+	if !bytes.Equal(before, after) {
+		t.Errorf("file changed: %q -> %q", before, after)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".tmp-") {
+			t.Errorf("leftover temp file %s", e.Name())
+		}
+	}
+}
+
+func TestWriteJSONLRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "items.jsonl")
+	want := []*item{{ID: "a"}, {ID: "b", V: "x"}}
+	if err := writeJSONL(path, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readJSONL[item](path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	info, _ := os.Stat(path)
+	if info.Mode().Perm() != 0644 {
+		t.Errorf("mode = %v, want 0644", info.Mode().Perm())
+	}
+}

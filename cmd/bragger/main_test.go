@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1040,4 +1041,51 @@ func TestKBRemove(t *testing.T) {
 			t.Errorf("expected not found error, got: %s", output)
 		}
 	})
+}
+
+func TestCLIRefusesMalformedLine(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	var firstID string
+	for _, company := range []string{"AlphaCorp", "BetaCorp"} {
+		out, err := runApp(t, workDir, "add", "--company", company, "--role", "Engineer")
+		if err != nil {
+			t.Fatalf("add failed: %v\n%s", err, out)
+		}
+		if firstID == "" {
+			firstID = extractAppID(out)
+		}
+	}
+
+	path := filepath.Join(workDir, "applications.jsonl")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"id":"app-hand0001","company":"Hand","role":"Z","status":"applied",}` + "\n")
+	f.Close()
+	before, _ := os.ReadFile(path)
+
+	for _, args := range [][]string{
+		{"list"},
+		{"show", firstID},
+		{"update", firstID, "--status", "interviewing"},
+	} {
+		out, err := runApp(t, workDir, args...)
+		if err == nil {
+			t.Errorf("%v: expected non-zero exit", args)
+		}
+		if !strings.Contains(out, "line 3") {
+			t.Errorf("%v: expected 'line 3' in output, got: %s", args, out)
+		}
+		if strings.Contains(out, "not found") {
+			t.Errorf("%v: should not say not found: %s", args, out)
+		}
+	}
+
+	after, _ := os.ReadFile(path)
+	if !bytes.Equal(before, after) {
+		t.Errorf("file changed:\n%s\n->\n%s", before, after)
+	}
 }
