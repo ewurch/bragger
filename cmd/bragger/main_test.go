@@ -773,62 +773,120 @@ func TestKBAddErrors(t *testing.T) {
 	})
 }
 
-func TestKBShow(t *testing.T) {
+func TestKBShowFilters(t *testing.T) {
 	workDir, cleanup := setupIntegrationTest(t)
 	defer cleanup()
 
-	kbPath := filepath.Join(workDir, "candidate-kb.jsonl")
-	os.WriteFile(kbPath, []byte{}, 0644)
-
-	// Add some entries
-	runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "contact",
-		"--data", `{"name":"John","email":"j@e.com"}`)
-	runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "experience",
+	exp, err := runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "experience",
 		"--data", `{"company":"Acme","role":"Dev","start_date":"2020-01"}`)
-	runApp(t, workDir, "kb", "add", "--type", "context", "--category", "achievement",
-		"--content", "Built something great")
+	if err != nil {
+		t.Fatalf("add experience failed: %v\n%s", err, exp)
+	}
+	ctx, err := runApp(t, workDir, "kb", "add", "--type", "context", "--category", "skill-detail",
+		"--content", "Knows Go well")
+	if err != nil {
+		t.Fatalf("add context failed: %v\n%s", err, ctx)
+	}
+	idRe := regexp.MustCompile(`kb-[0-9a-f]+`)
+	expID, ctxID := idRe.FindString(exp), idRe.FindString(ctx)
+	if expID == "" || ctxID == "" || expID == ctxID {
+		t.Fatalf("could not extract ids: %q %q", exp, ctx)
+	}
 
-	t.Run("show all", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "show")
+	for _, tc := range []struct {
+		args    []string
+		want    []string
+		notWant []string
+		text    string
+	}{
+		{[]string{"kb", "show", "experience"}, []string{expID}, []string{ctxID}, "1 entries"},
+		{[]string{"kb", "show", "skill-detail"}, []string{ctxID}, []string{expID}, "1 entries"},
+		{[]string{"kb", "show", "profile"}, []string{expID}, []string{ctxID}, "1 entries"},
+		{[]string{"kb", "show"}, []string{expID, ctxID}, nil, "2 entries"},
+		{[]string{"kb", "show", "nosuch"}, nil, []string{expID, ctxID}, "No entries."},
+	} {
+		out, err := runApp(t, workDir, tc.args...)
 		if err != nil {
-			t.Fatalf("command failed: %v\nOutput: %s", err, output)
+			t.Fatalf("%v failed: %v\n%s", tc.args, err, out)
 		}
-		if !strings.Contains(output, "Profile Entries") {
-			t.Errorf("expected profile section, got: %s", output)
+		for _, w := range tc.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%v: missing %s in:\n%s", tc.args, w, out)
+			}
 		}
-		if !strings.Contains(output, "Context Entries") {
-			t.Errorf("expected context section, got: %s", output)
+		for _, w := range tc.notWant {
+			if strings.Contains(out, w) {
+				t.Errorf("%v: unexpected %s in:\n%s", tc.args, w, out)
+			}
 		}
-		if !strings.Contains(output, "John") {
-			t.Errorf("expected contact name, got: %s", output)
+		if !strings.Contains(out, tc.text) {
+			t.Errorf("%v: missing %q in:\n%s", tc.args, tc.text, out)
 		}
-	})
+	}
+}
 
-	t.Run("show profile only", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "show", "profile")
-		if err != nil {
-			t.Fatalf("command failed: %v\nOutput: %s", err, output)
-		}
-		if !strings.Contains(output, "Profile Entries") {
-			t.Errorf("expected profile section, got: %s", output)
-		}
-		if strings.Contains(output, "Context Entries") {
-			t.Errorf("should not contain context section, got: %s", output)
-		}
-	})
+func TestKBContextGone(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
 
-	t.Run("show context only", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "show", "context")
-		if err != nil {
-			t.Fatalf("command failed: %v\nOutput: %s", err, output)
+	out, err := runApp(t, workDir, "kb", "context")
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("expected exit 1, got %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Unknown kb subcommand: context") {
+		t.Errorf("unexpected output: %s", out)
+	}
+}
+
+func runAppStdin(t *testing.T, workDir, stdin string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command(binaryPath, args...)
+	cmd.Dir = workDir
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestCLIRemoveConfirm(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	out, err := runApp(t, workDir, "add", "--company", "Acme", "--role", "Engineer")
+	if err != nil {
+		t.Fatalf("add failed: %v\n%s", err, out)
+	}
+	appID := extractAppID(out)
+	kbOut, err := runApp(t, workDir, "kb", "add", "--type", "context", "--category", "note",
+		"--content", "Jane Roe prefers remote")
+	if err != nil {
+		t.Fatalf("kb add failed: %v\n%s", err, kbOut)
+	}
+	kbID := regexp.MustCompile(`kb-[0-9a-f]+`).FindString(kbOut)
+
+	for _, tc := range []struct {
+		name string
+		id   string
+		list []string
+		gone string
+	}{
+		{"remove", appID, []string{"list"}, "Acme"},
+		{"kb remove", kbID, []string{"kb", "show"}, "Jane Roe"},
+	} {
+		rm := strings.Fields(tc.name)
+		if o, err := runAppStdin(t, workDir, "n\n", append(rm, tc.id)...); err != nil {
+			t.Fatalf("%s n failed: %v\n%s", tc.name, err, o)
 		}
-		if strings.Contains(output, "Profile Entries") {
-			t.Errorf("should not contain profile section, got: %s", output)
+		if o, _ := runApp(t, workDir, tc.list...); !strings.Contains(o, tc.gone) {
+			t.Errorf("%s: record should remain after n:\n%s", tc.name, o)
 		}
-		if !strings.Contains(output, "Context Entries") {
-			t.Errorf("expected context section, got: %s", output)
+		if o, err := runAppStdin(t, workDir, "YES\n", append(rm, tc.id)...); err != nil {
+			t.Fatalf("%s YES failed: %v\n%s", tc.name, err, o)
 		}
-	})
+		if o, _ := runApp(t, workDir, tc.list...); strings.Contains(o, tc.gone) {
+			t.Errorf("%s: record should be gone after YES:\n%s", tc.name, o)
+		}
+	}
 }
 
 func TestKBUpdate(t *testing.T) {
@@ -864,133 +922,6 @@ func TestKBUpdate(t *testing.T) {
 		}
 		if !strings.Contains(output, "Entry not found") {
 			t.Errorf("expected not found error, got: %s", output)
-		}
-	})
-}
-
-func TestKBContext(t *testing.T) {
-	workDir, cleanup := setupIntegrationTest(t)
-	defer cleanup()
-
-	kbPath := filepath.Join(workDir, "candidate-kb.jsonl")
-	os.WriteFile(kbPath, []byte{}, 0644)
-
-	t.Run("empty KB", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "context")
-		if err != nil {
-			t.Fatalf("command failed: %v\nOutput: %s", err, output)
-		}
-		if !strings.Contains(output, "# Candidate Knowledge Base") {
-			t.Errorf("expected markdown header, got: %s", output)
-		}
-		if !strings.Contains(output, "No entries found") {
-			t.Errorf("expected empty message, got: %s", output)
-		}
-	})
-
-	// Add sample data
-	runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "contact",
-		"--data", `{"name":"Jane Smith","email":"jane@example.com","location":"Berlin","linkedin":"linkedin.com/in/jane"}`)
-	runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "experience",
-		"--data", `{"company":"TechCorp","role":"Senior Engineer","start_date":"2020-01","end_date":"present","highlights":["Led team of 5","Reduced latency by 40%"]}`)
-	runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "education",
-		"--data", `{"institution":"MIT","degree":"BS Computer Science","field":"Computer Science","end_date":"2019"}`)
-	runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "skills",
-		"--data", `{"languages":["Go","Python","TypeScript"],"frameworks":["React","FastAPI"],"databases":["PostgreSQL","Redis"]}`)
-	runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "certifications",
-		"--data", `{"name":"AWS Solutions Architect","issuer":"Amazon","date":"2023-06"}`)
-	runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "languages",
-		"--data", `{"language":"German","proficiency":"fluent"}`)
-	runApp(t, workDir, "kb", "add", "--type", "context", "--category", "achievement",
-		"--source", "user", "--content", "Built real-time notification system handling 10k msgs/sec")
-	runApp(t, workDir, "kb", "add", "--type", "context", "--category", "preference",
-		"--source", "user", "--content", "Prefer remote-first companies")
-
-	t.Run("full context output", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "context")
-		if err != nil {
-			t.Fatalf("command failed: %v\nOutput: %s", err, output)
-		}
-
-		// Check markdown structure
-		if !strings.Contains(output, "# Candidate Knowledge Base") {
-			t.Errorf("expected main header, got: %s", output)
-		}
-
-		// Check contact section
-		if !strings.Contains(output, "## Contact") {
-			t.Errorf("expected Contact section, got: %s", output)
-		}
-		if !strings.Contains(output, "**Name:** Jane Smith") {
-			t.Errorf("expected name in contact, got: %s", output)
-		}
-		if !strings.Contains(output, "**Email:** jane@example.com") {
-			t.Errorf("expected email in contact, got: %s", output)
-		}
-		if !strings.Contains(output, "**LinkedIn:** linkedin.com/in/jane") {
-			t.Errorf("expected linkedin in contact, got: %s", output)
-		}
-
-		// Check experience section
-		if !strings.Contains(output, "## Experience") {
-			t.Errorf("expected Experience section, got: %s", output)
-		}
-		if !strings.Contains(output, "### Senior Engineer @ TechCorp") {
-			t.Errorf("expected experience header, got: %s", output)
-		}
-		if !strings.Contains(output, "Led team of 5") {
-			t.Errorf("expected highlight, got: %s", output)
-		}
-
-		// Check education section
-		if !strings.Contains(output, "## Education") {
-			t.Errorf("expected Education section, got: %s", output)
-		}
-		if !strings.Contains(output, "BS Computer Science") {
-			t.Errorf("expected degree, got: %s", output)
-		}
-
-		// Check skills section
-		if !strings.Contains(output, "## Skills") {
-			t.Errorf("expected Skills section, got: %s", output)
-		}
-		if !strings.Contains(output, "**Programming Languages:** Go, Python, TypeScript") {
-			t.Errorf("expected languages in skills, got: %s", output)
-		}
-
-		// Check certifications section
-		if !strings.Contains(output, "## Certifications") {
-			t.Errorf("expected Certifications section, got: %s", output)
-		}
-		if !strings.Contains(output, "AWS Solutions Architect") {
-			t.Errorf("expected certification, got: %s", output)
-		}
-
-		// Check languages section
-		if !strings.Contains(output, "## Languages") {
-			t.Errorf("expected Languages section, got: %s", output)
-		}
-		if !strings.Contains(output, "**German** - fluent") {
-			t.Errorf("expected language entry, got: %s", output)
-		}
-
-		// Check context entries section
-		if !strings.Contains(output, "## Context Entries") {
-			t.Errorf("expected Context Entries section, got: %s", output)
-		}
-		if !strings.Contains(output, "### Achievement") {
-			t.Errorf("expected Achievement category, got: %s", output)
-		}
-		if !strings.Contains(output, "10k msgs/sec") {
-			t.Errorf("expected achievement content, got: %s", output)
-		}
-
-		// Check entry IDs are included
-		if !strings.Contains(output, "Entry ID: kb-") {
-			t.Errorf("expected entry IDs in output, got: %s", output)
-		}
-		if !strings.Contains(output, "ID: kb-") {
-			t.Errorf("expected IDs for context entries, got: %s", output)
 		}
 	})
 }

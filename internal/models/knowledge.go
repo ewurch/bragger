@@ -125,12 +125,6 @@ func (s *SkillsData) Validate() error {
 	return nil
 }
 
-func (s *SkillsData) IsEmpty() bool {
-	return len(s.Languages) == 0 && len(s.Frameworks) == 0 &&
-		len(s.Tools) == 0 && len(s.Databases) == 0 &&
-		len(s.Cloud) == 0 && len(s.Other) == 0
-}
-
 // CertificationEntry holds a single certification
 type CertificationEntry struct {
 	Name         string `json:"name"`
@@ -205,33 +199,4 @@ func NewContextEntry(category string, content string, source string) *KBEntry {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-}
-
-// Validate checks if the KB entry is valid
-func (e *KBEntry) Validate() error {
-	if !e.Type.IsValid() {
-		return fmt.Errorf("invalid entry type: %s", e.Type)
-	}
-
-	if e.Category == "" {
-		return fmt.Errorf("category is required")
-	}
-
-	if e.Type == KBTypeProfile {
-		cat := ProfileCategory(e.Category)
-		if !cat.IsValid() {
-			return fmt.Errorf("invalid profile category: %s", e.Category)
-		}
-		if e.Data == nil {
-			return fmt.Errorf("data is required for profile entries")
-		}
-	}
-
-	if e.Type == KBTypeContext {
-		if e.Content == "" {
-			return fmt.Errorf("content is required for context entries")
-		}
-	}
-
-	return nil
 }

@@ -234,38 +234,6 @@ func TestLanguageEntryValidate(t *testing.T) {
 	}
 }
 
-func TestSkillsDataIsEmpty(t *testing.T) {
-	tests := []struct {
-		name    string
-		data    SkillsData
-		isEmpty bool
-	}{
-		{
-			name:    "empty",
-			data:    SkillsData{},
-			isEmpty: true,
-		},
-		{
-			name:    "with languages",
-			data:    SkillsData{Languages: []string{"Go"}},
-			isEmpty: false,
-		},
-		{
-			name:    "with tools",
-			data:    SkillsData{Tools: []string{"Git"}},
-			isEmpty: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.data.IsEmpty(); got != tt.isEmpty {
-				t.Errorf("SkillsData.IsEmpty() = %v, want %v", got, tt.isEmpty)
-			}
-		})
-	}
-}
-
 func TestGenerateKBID(t *testing.T) {
 	id1 := GenerateKBID()
 	id2 := GenerateKBID()
@@ -310,88 +278,5 @@ func TestNewContextEntry(t *testing.T) {
 	}
 	if entry.Content != "Led a team" {
 		t.Errorf("expected content 'Led a team', got %q", entry.Content)
-	}
-}
-
-func TestKBEntryValidate(t *testing.T) {
-	tests := []struct {
-		name    string
-		entry   KBEntry
-		wantErr bool
-	}{
-		{
-			name: "valid profile entry",
-			entry: KBEntry{
-				ID:       "kb-test",
-				Type:     KBTypeProfile,
-				Category: string(CategoryContact),
-				Data:     ContactData{Name: "John", Email: "j@e.com"},
-			},
-			wantErr: false,
-		},
-		{
-			name: "valid context entry",
-			entry: KBEntry{
-				ID:       "kb-test",
-				Type:     KBTypeContext,
-				Category: "achievement",
-				Content:  "Some achievement",
-			},
-			wantErr: false,
-		},
-		{
-			name: "invalid type",
-			entry: KBEntry{
-				ID:       "kb-test",
-				Type:     KBEntryType("invalid"),
-				Category: "test",
-			},
-			wantErr: true,
-		},
-		{
-			name: "missing category",
-			entry: KBEntry{
-				ID:   "kb-test",
-				Type: KBTypeProfile,
-			},
-			wantErr: true,
-		},
-		{
-			name: "profile with invalid category",
-			entry: KBEntry{
-				ID:       "kb-test",
-				Type:     KBTypeProfile,
-				Category: "invalid-category",
-				Data:     "test",
-			},
-			wantErr: true,
-		},
-		{
-			name: "profile without data",
-			entry: KBEntry{
-				ID:       "kb-test",
-				Type:     KBTypeProfile,
-				Category: string(CategoryContact),
-			},
-			wantErr: true,
-		},
-		{
-			name: "context without content",
-			entry: KBEntry{
-				ID:       "kb-test",
-				Type:     KBTypeContext,
-				Category: "achievement",
-			},
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := tt.entry.Validate()
-			if (err != nil) != tt.wantErr {
-				t.Errorf("KBEntry.Validate() error = %v, wantErr %v", err, tt.wantErr)
-			}
-		})
 	}
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"flag"
 	"fmt"
@@ -434,12 +433,7 @@ func cmdRemove(store *storage.Storage, id string) {
 		os.Exit(1)
 	}
 
-	reader := bufio.NewReader(os.Stdin)
-	fmt.Printf("Remove application for %s at %s? (y/N): ", app.Role, app.Company)
-	confirm, _ := reader.ReadString('\n')
-	confirm = strings.TrimSpace(strings.ToLower(confirm))
-
-	if confirm != "y" && confirm != "yes" {
+	if !confirm(fmt.Sprintf("Remove application for %s at %s?", app.Role, app.Company)) {
 		fmt.Println("Cancelled.")
 		return
 	}
