@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/ewurch/bragger/internal/models"
 	"github.com/ewurch/bragger/templates"
@@ -1468,13 +1469,29 @@ func TestCLIIgnoresOldBraggerDir(t *testing.T) {
 	}
 }
 
-func TestCLIRefusesLegacyNotes(t *testing.T) {
-	workDir := setupIntegrationTest(t)
-	writeRawApps(t, workDir, `{"id":"app-aaaa0001","company":"Acme","role":"Dev","status":"applied","date_applied":"2026-01-02","notes":"x","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-01-02T09:00:00Z"}`)
+func TestCLIV04WorkspaceGetsUpgradeHint(t *testing.T) {
+	notesLine := `{"id":"app-aaaa0001","company":"Acme","role":"Dev","status":"applied","date_applied":"2026-01-02","notes":"x","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-01-02T09:00:00Z"}`
+	untimedLine := `{"id":"app-aaaa0001","company":"Acme","role":"Dev","status":"interviewing","date_applied":"2026-01-02","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-01-02T09:00:00Z"}`
+	for _, tc := range []struct {
+		name, version, line string
+	}{
+		{"notes and version file", "0.4.0", notesLine},
+		{"notes only", "", notesLine},
+		{"version file only", "0.4.0", untimedLine},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workDir := setupIntegrationTest(t)
+			if tc.version != "" {
+				os.MkdirAll(filepath.Join(workDir, ".bragger"), 0755)
+				os.WriteFile(filepath.Join(workDir, ".bragger", "version"), []byte(tc.version+"\n"), 0644)
+			}
+			writeRawApps(t, workDir, tc.line)
 
-	_, stderr, err := runAppSplit(t, workDir, "list")
-	if err == nil || !strings.Contains(stderr, "applications.jsonl line 1") || !strings.Contains(stderr, "notes") {
-		t.Errorf("err=%v stderr=%s", err, stderr)
+			_, stderr, err := runAppSplit(t, workDir, "list")
+			if exitCode(err) != 1 || !strings.Contains(stderr, "line 1") || !strings.Contains(stderr, "bragger upgrade") {
+				t.Errorf("exit %d, stderr %s", exitCode(err), stderr)
+			}
+		})
 	}
 }
 
@@ -1828,5 +1845,23 @@ func TestCLIRefusedCommandsTouchNoData(t *testing.T) {
 		if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
 			t.Errorf("%v changed the file:\n%s", tc.args, after)
 		}
+	}
+}
+
+func TestTruncateKeepsUTF8(t *testing.T) {
+	s := strings.Repeat("a", 56) + "é and more text"
+	if got := truncate(s, 60); !utf8.ValidString(got) {
+		t.Errorf("truncate split a character: %q", got)
+	}
+}
+
+func TestKBShowKeepsHTMLCharacters(t *testing.T) {
+	workDir := setupIntegrationTest(t)
+	if out, err := runApp(t, workDir, "kb", "add", "--category", "experience",
+		"--data", `{"company":"R&D <Labs>","role":"Engineer","start_date":"2020-01"}`); err != nil {
+		t.Fatalf("kb add failed: %v\n%s", err, out)
+	}
+	if out, _ := runApp(t, workDir, "kb", "show"); !strings.Contains(out, "R&D <Labs>") {
+		t.Errorf("summary escaped HTML:\n%s", out)
 	}
 }

@@ -150,8 +150,11 @@ func cmdKBShow(store *storage.KBStorage, args []string) {
 	for _, e := range entries {
 		summary := e.Content
 		if e.Type == models.KBTypeProfile {
-			data, _ := json.Marshal(e.Data)
-			summary = string(data)
+			var b strings.Builder
+			enc := json.NewEncoder(&b)
+			enc.SetEscapeHTML(false)
+			enc.Encode(e.Data)
+			summary = strings.TrimSuffix(b.String(), "\n")
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.ID, e.Type, e.Category, truncate(summary, 60))
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -154,9 +155,21 @@ func main() {
 func openStore(skipID string) *storage.Storage {
 	store := storage.New("")
 	if err := runAutoClose(store, time.Now(), skipID); err != nil {
-		log.Fatalf("Error: %v", err)
+		log.Fatalf("Error: %v%s", err, v04Hint(err))
 	}
 	return store
+}
+
+// v04Hint returns a line that sends a v0.4 workspace to the v0.5.0 upgrade
+// rather than to deleting the lines this version refuses, or "" otherwise.
+func v04Hint(err error) string {
+	version, verr := os.ReadFile(filepath.Join(".bragger", "version"))
+	v04 := strings.Contains(err.Error(), `unknown field "notes"`) ||
+		(verr == nil && strings.TrimSpace(string(version)) != "0.5.0")
+	if !v04 {
+		return ""
+	}
+	return "\nThis looks like a bragger v0.4 workspace. Don't remove lines: install v0.5.0 (go install github.com/ewurch/bragger/cmd/bragger@v0.5.0), run its 'bragger upgrade', then use this version."
 }
 
 // statusList joins every valid status with sep, for messages and prompts.
@@ -406,10 +419,11 @@ func cmdRemove(args []string) {
 }
 
 func truncate(s string, max int) string {
-	if len(s) <= max {
+	r := []rune(s)
+	if len(r) <= max {
 		return s
 	}
-	return s[:max-3] + "..."
+	return string(r[:max-3]) + "..."
 }
 
 // cmdVersion prints the bragger version.

@@ -54,6 +54,10 @@ An `applied` application with no change for 30 days becomes `no-response`.
 
 Install v0.5.0 (`go install github.com/ewurch/bragger/cmd/bragger@v0.5.0`), run its `bragger upgrade`, then install this version.
 
+## Upgrading from v0.5
+
+v0.5's instructions for agents call commands this version removed. Delete the old `AGENTS.md`, the `.claude/skills/` folder v0.5's `bragger init` created, and `.bragger/`, then run `bragger init`.
+
 ## License
 
 MIT
