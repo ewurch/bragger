@@ -247,3 +247,20 @@ func TestStorageLoadRefusesStatusMismatch(t *testing.T) {
 		t.Fatalf("expected error naming line 2, got %v", err)
 	}
 }
+
+func TestStorageLoadValidateFailureHasOneSuffix(t *testing.T) {
+	store, path, cleanup := setupTestStorage(t)
+	defer cleanup()
+	line := `{"id":"app-aaaa0001","company":"Acme","role":"Engineer","status":"bogus","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(line), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := store.Load()
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	const suffix = ". Fix or remove that line; bragger will not read or save the file until then."
+	if !strings.Contains(err.Error(), "unknown status") || !strings.HasSuffix(err.Error(), suffix) || strings.Contains(err.Error(), "..") {
+		t.Errorf("unexpected error: %q", err)
+	}
+}
