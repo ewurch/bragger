@@ -89,14 +89,39 @@ func (a *Application) Validate() error {
 	if a.Notes != "" {
 		return fmt.Errorf("old \"notes\" field. Run 'bragger upgrade' to move notes into the timeline.")
 	}
+	last := a.timelineStatus()
+	if a.Status != last {
+		return fmt.Errorf("status %q does not match the timeline (last status: %q). Fix that line by hand.", a.Status, last)
+	}
+	return nil
+}
+
+// timelineStatus is the status the timeline ends on: the last status event,
+// or applied when it has none.
+func (a *Application) timelineStatus() Status {
 	last := StatusApplied
 	for _, e := range a.History {
 		if e.Status != "" {
 			last = e.Status
 		}
 	}
-	if a.Status != last {
-		return fmt.Errorf("status %q does not match the timeline (last status: %q). Fix that line by hand.", a.Status, last)
+	return last
+}
+
+// MigrateLegacy moves a v0.4 record into the timeline: its notes become a
+// note event and a status the timeline lacks becomes a status event, both
+// stamped with UpdatedAt, which stays as it was. It reports whether anything
+// changed.
+func (a *Application) MigrateLegacy() bool {
+	changed := false
+	if a.Notes != "" {
+		a.AddNote(a.Notes, a.UpdatedAt)
+		a.Notes = ""
+		changed = true
 	}
-	return nil
+	if last := a.timelineStatus(); a.Status != last {
+		a.History = append(a.History, Event{At: a.UpdatedAt, Status: a.Status})
+		changed = true
+	}
+	return changed
 }

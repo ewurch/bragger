@@ -131,10 +131,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Check for outdated workspace (skip for init/upgrade/help/version)
+	// Stop on an outdated workspace (skip for init/upgrade/help/version)
 	cmd := os.Args[1]
 	if cmd != "init" && cmd != "upgrade" && cmd != "help" && cmd != "version" {
-		checkAndWarnOutdatedWorkspace()
+		requireCurrentWorkspace()
 	}
 
 	store := storage.New("")
@@ -796,29 +796,22 @@ func renderBar(count, maxCount, maxWidth int) string {
 	return strings.Repeat("█", width)
 }
 
-// checkAndWarnOutdatedWorkspace prints a warning to stderr if the workspace
-// has outdated templates. Can be suppressed with BRAGGER_NO_UPGRADE_NOTICE=1.
-func checkAndWarnOutdatedWorkspace() {
-	// Check if warning is suppressed via environment variable
-	if os.Getenv("BRAGGER_NO_UPGRADE_NOTICE") == "1" {
-		return
-	}
-
+// requireCurrentWorkspace stops the command when the workspace was set up by
+// another bragger version. Workspaces without a version file pass.
+func requireCurrentWorkspace() {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return // silently fail
+		return
 	}
-
-	versionFile := filepath.Join(cwd, ".bragger", "version")
-	versionBytes, err := os.ReadFile(versionFile)
+	versionBytes, err := os.ReadFile(filepath.Join(cwd, ".bragger", "version"))
 	if err != nil {
-		return // workspace not initialized or no version file
+		return
 	}
-
-	currentVersion := strings.TrimSpace(string(versionBytes))
-	if currentVersion != templates.Version {
+	old := strings.TrimSpace(string(versionBytes))
+	if old != templates.Version {
 		fmt.Fprintf(os.Stderr,
-			"Note: Workspace templates are outdated (v%s -> v%s). Run 'bragger upgrade' to update.\n\n",
-			currentVersion, templates.Version)
+			"This workspace was set up by bragger v%s; this is v%s. Run 'bragger upgrade' first: it updates the agent skills and AGENTS.md and moves notes into each application's timeline (applications.jsonl is backed up first).\n",
+			old, templates.Version)
+		os.Exit(1)
 	}
 }

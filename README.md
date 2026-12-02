@@ -178,6 +178,12 @@ Bragger includes Claude/OpenCode skills that enforce factual consistency:
 
 See `.claude/skills/` for detailed skill documentation.
 
+## Upgrading
+
+After installing a new bragger, run `bragger upgrade` once in each workspace. Other commands stop until you do. The upgrade refreshes the agent skills and AGENTS.md, and moves notes and statuses into each application's timeline; `applications.jsonl` is backed up to `.bragger/backup/<old version>/` first.
+
+Use the same bragger version on every machine that opens a workspace: v0.4.0 and older drop the timeline when they save.
+
 ## Development
 
 ```bash

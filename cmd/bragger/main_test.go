@@ -1366,3 +1366,94 @@ func TestCLIUpdateBadJDFileWritesNothing(t *testing.T) {
 		t.Errorf("file changed:\n%s\n->\n%s", before, after)
 	}
 }
+
+const legacyWorkspaceJSONL = `{"id":"app-bbbb0001","company":"Acme","role":"Dev","status":"interviewing","date_applied":"2026-01-02","notes":"Referral\nsaid \"great\" — ok ✓","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-02-03T10:00:00Z"}
+{"id":"app-bbbb0002","company":"Beta","role":"Dev","status":"applied","date_applied":"2026-01-05","created_at":"2026-01-05T09:00:00Z","updated_at":"2026-01-05T09:00:00Z"}
+{"id":"app-bbbb0003","company":"Gamma","role":"Dev","status":"rejected","date_applied":"2026-01-06","created_at":"2026-01-06T09:00:00Z","updated_at":"2026-01-07T09:00:00Z"}
+`
+
+func writeWorkspace(t *testing.T, dir, version, appsJSONL string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, ".bragger"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".bragger", "version"), []byte(version), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "applications.jsonl"), []byte(appsJSONL), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCLIVersionGate(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeWorkspace(t, workDir, "0.4.0", "")
+
+	output, err := runApp(t, workDir, "list")
+	if err == nil || !strings.Contains(output, "Run 'bragger upgrade' first") {
+		t.Errorf("list should be refused, err=%v output=%s", err, output)
+	}
+	for _, cmd := range []string{"version", "help"} {
+		if output, err := runApp(t, workDir, cmd); err != nil {
+			t.Errorf("%s failed: %v\n%s", cmd, err, output)
+		}
+	}
+}
+
+func TestCLIUpgradeMigrates(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeWorkspace(t, workDir, "0.4.0", legacyWorkspaceJSONL)
+
+	output, err := runApp(t, workDir, "upgrade")
+	if err != nil {
+		t.Fatalf("upgrade failed: %v\n%s", err, output)
+	}
+	backup := filepath.Join(workDir, ".bragger", "backup", "0.4.0", "applications.jsonl")
+	if !strings.Contains(output, "2 application(s)") || !strings.Contains(output, backup) {
+		t.Errorf("output should mention count and backup path: %s", output)
+	}
+	if got, _ := os.ReadFile(backup); string(got) != legacyWorkspaceJSONL {
+		t.Errorf("backup differs from original")
+	}
+	if v, _ := os.ReadFile(filepath.Join(workDir, ".bragger", "version")); string(v) != "0.5.0" {
+		t.Errorf("version = %q", v)
+	}
+
+	stdout, stderr, err := runAppSplit(t, workDir, "show", "app-bbbb0001", "--json")
+	if err != nil {
+		t.Fatalf("show failed: %v\n%s", err, stderr)
+	}
+	var app struct {
+		UpdatedAt string `json:"updated_at"`
+		History   []struct {
+			Status string `json:"status"`
+			Note   string `json:"note"`
+		} `json:"history"`
+	}
+	mustJSON(t, stdout, &app)
+	if app.UpdatedAt != "2026-02-03T10:00:00Z" {
+		t.Errorf("updated_at = %q", app.UpdatedAt)
+	}
+	if len(app.History) != 2 || app.History[0].Note != "Referral\nsaid \"great\" — ok ✓" || app.History[1].Status != "interviewing" {
+		t.Errorf("history = %+v", app.History)
+	}
+	if output, err := runApp(t, workDir, "list"); err != nil {
+		t.Errorf("list failed: %v\n%s", err, output)
+	}
+}
+
+func TestCLIUpgradeMigratesWhenVersionCurrent(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeWorkspace(t, workDir, "0.5.0", legacyWorkspaceJSONL)
+
+	output, err := runApp(t, workDir, "upgrade")
+	if err != nil {
+		t.Fatalf("upgrade failed: %v\n%s", err, output)
+	}
+	if !strings.Contains(output, "2 application(s)") || !strings.Contains(output, "already at version 0.5.0") {
+		t.Errorf("unexpected output: %s", output)
+	}
+}

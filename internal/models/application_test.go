@@ -172,3 +172,32 @@ func TestValidate(t *testing.T) {
 		t.Errorf("legacy notes error should mention bragger upgrade: %v", err)
 	}
 }
+
+func TestMigrateLegacy(t *testing.T) {
+	at := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	app := &Application{ID: "app-1", Status: StatusOffer, Notes: "Referral", UpdatedAt: at}
+
+	if !app.MigrateLegacy() {
+		t.Fatal("expected a change")
+	}
+	want := []Event{{At: at, Note: "Referral"}, {At: at, Status: StatusOffer}}
+	if len(app.History) != 2 || app.History[0] != want[0] || app.History[1] != want[1] {
+		t.Errorf("history = %+v, want %+v", app.History, want)
+	}
+	if app.Notes != "" || !app.UpdatedAt.Equal(at) {
+		t.Errorf("notes %q, updated_at %v", app.Notes, app.UpdatedAt)
+	}
+	if err := app.Validate(); err != nil {
+		t.Errorf("Validate: %v", err)
+	}
+	if app.MigrateLegacy() {
+		t.Error("second call should change nothing")
+	}
+}
+
+func TestMigrateLegacyNothingToDo(t *testing.T) {
+	app := &Application{ID: "app-1", Status: StatusApplied, UpdatedAt: time.Now()}
+	if app.MigrateLegacy() || len(app.History) != 0 {
+		t.Errorf("expected no change, history %+v", app.History)
+	}
+}
