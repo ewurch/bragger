@@ -11,6 +11,8 @@ You help users manage their job application tracker. This skill provides convers
 
 Applications are stored in `applications.jsonl` in the project root. Each line is a JSON object representing one application.
 
+Never edit `applications.jsonl` or `candidate-kb.jsonl` directly. bragger refuses to read a file with a malformed line. Read with `bragger list --json` and `bragger show <id> --json`; change data only with `bragger` commands.
+
 ## Data Model
 
 ```json
@@ -34,7 +36,7 @@ Applications are stored in `applications.jsonl` in the project root. Each line i
 
 ### 1. List Applications
 
-Read `applications.jsonl` and present applications in a clear format.
+Run `bragger list --json` and present applications in a clear format.
 
 **User requests:**
 - "Show me my applications"
@@ -50,7 +52,7 @@ Read `applications.jsonl` and present applications in a clear format.
 
 ### 2. Show Application Details
 
-Show full details of a specific application.
+Show full details of a specific application with `bragger show <id> --json`.
 
 **User requests:**
 - "Show me app-xxx"
@@ -81,10 +83,7 @@ Create a new application entry. Collect required information interactively.
 1. If company/role provided, use them
 2. Ask for any missing required info
 3. Ask for optional info or offer to skip
-4. Generate ID (app-XXXXXXXX)
-5. Set status to "applied"
-6. Set date_applied to today
-7. Append to applications.jsonl
+4. Run `bragger add` with flags (it generates the ID, sets status to "applied" and date_applied to today)
 
 ### 4. Update Application
 
@@ -137,7 +136,10 @@ bragger add --company "Company" --role "Title" --jd-url "https://..." --notes "R
 
 # Other commands
 bragger list             # List all
+bragger list --json      # List all as JSON (for agents)
 bragger show <id>        # Show details
+bragger show <id> --json # Show details as JSON (for agents)
+bragger stats --json     # Statistics as JSON
 bragger update <id>      # Interactive update
 bragger update <id> --status "interviewing"  # Flag mode (quick)
 bragger remove <id>      # Remove with confirmation
@@ -207,37 +209,22 @@ There are three ways to add job description content:
    
    This leverages Claude's ability to intelligently extract relevant content from job posting pages, filtering out navigation, ads, and other noise.
 
-## Implementation Notes
-
-### Reading applications.jsonl
-
-Use the Read tool to read the file, then parse each line as JSON.
-
-### Writing applications.jsonl
-
-When adding or updating, read all entries, modify as needed, then write back the entire file using the Write tool.
-
-### ID Generation
-
-Generate IDs in format: `app-` + 8 random hex characters (e.g., `app-a1b2c3d4`)
-
 ## Example Interactions
 
 **User:** "I just applied to Stripe for a Senior Backend Engineer role"
 
 **Response:**
-1. Create new application with company="Stripe", role="Senior Backend Engineer"
-2. Set status="applied", date_applied=today
-3. Ask: "Would you like to add the job description or any notes?"
-4. Save to applications.jsonl
-5. Confirm: "Added application app-xxx for Senior Backend Engineer at Stripe"
+1. Run `bragger add --company "Stripe" --role "Senior Backend Engineer"` (status defaults to applied, date to today)
+2. Ask: "Would you like to add the job description or any notes?"
+3. If yes, run `bragger update <id>` with the matching flags
+4. Confirm: "Added application app-xxx for Senior Backend Engineer at Stripe"
 
 ---
 
 **User:** "Show me my pending applications"
 
 **Response:**
-1. Read applications.jsonl
+1. Run `bragger list --json`
 2. Filter where status="applied"
 3. Display in table format
 4. Include count: "You have X pending applications"
@@ -248,5 +235,5 @@ Generate IDs in format: `app-` + 8 random hex characters (e.g., `app-a1b2c3d4`)
 
 **Response:**
 1. Find Stripe application
-2. Update status to "interviewing"
+2. Run `bragger update <id> --status "interviewing"`
 3. Confirm: "Updated Stripe application to interviewing status"

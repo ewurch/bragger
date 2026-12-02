@@ -9,6 +9,7 @@ A knowledge base (`candidate-kb.jsonl`) stores verified candidate information fo
 **Quick reference:**
 ```bash
 bragger kb show              # View all entries (tabular)
+bragger kb show --json       # View all entries as JSON (for agents)
 bragger kb context           # Export full KB in markdown (for LLM context)
 bragger kb add               # Add new entries
 bragger kb update <id>       # Update existing entry
@@ -31,10 +32,15 @@ See `/resume-builder` and `/cover-letter` skills for detailed pre-generation pro
 ```bash
 bragger add                  # Add a new job application
 bragger list                 # List all applications
+bragger list --json          # List all applications as JSON (for agents)
 bragger show <id>            # Show application details with JD
+bragger show <id> --json     # Show one application as JSON (for agents)
+bragger stats --json         # Statistics as JSON
 bragger update <id>          # Update application status
 bragger remove <id>          # Remove an application
 ```
+
+Never edit `applications.jsonl` or `candidate-kb.jsonl` directly. bragger refuses to read a file with a malformed line.
 
 ## PDF Generation
 

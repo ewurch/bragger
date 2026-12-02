@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ewurch/bragger/internal/models"
 )
 
 var binaryPath string
@@ -1087,5 +1090,149 @@ func TestCLIRefusesMalformedLine(t *testing.T) {
 	after, _ := os.ReadFile(path)
 	if !bytes.Equal(before, after) {
 		t.Errorf("file changed:\n%s\n->\n%s", before, after)
+	}
+}
+
+// runAppSplit runs the binary and returns stdout and stderr separately.
+func runAppSplit(t *testing.T, workDir string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+
+	cmd := exec.Command(binaryPath, args...)
+	cmd.Dir = workDir
+	var out, errOut bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
+	err = cmd.Run()
+	return out.String(), errOut.String(), err
+}
+
+func mustJSON(t *testing.T, stdout string, v any) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(stdout), v); err != nil {
+		t.Fatalf("stdout is not valid JSON: %v\n%s", err, stdout)
+	}
+}
+
+func TestCLIJSONEmpty(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	stdout, _, err := runAppSplit(t, workDir, "list", "--json")
+	if err != nil {
+		t.Fatalf("list --json failed: %v", err)
+	}
+	if stdout != "[]\n" {
+		t.Errorf("list --json stdout = %q, want %q", stdout, "[]\n")
+	}
+
+	stdout, _, err = runAppSplit(t, workDir, "stats", "--json")
+	if err != nil {
+		t.Fatalf("stats --json failed: %v", err)
+	}
+	var st map[string]any
+	mustJSON(t, stdout, &st)
+	if st["total"] != float64(0) || st["response_rate"] != float64(0) {
+		t.Errorf("unexpected empty stats: %v", st)
+	}
+	if m, ok := st["by_month"].(map[string]any); !ok || len(m) != 0 {
+		t.Errorf("by_month should be an empty object, got %v", st["by_month"])
+	}
+}
+
+func TestCLIListJSON(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	var ids []string
+	for _, c := range []string{"Corp1", "Corp2"} {
+		out, _ := runApp(t, workDir, "add", "--company", c, "--role", "Engineer")
+		ids = append(ids, extractAppID(out))
+	}
+
+	stdout, _, err := runAppSplit(t, workDir, "list", "--json")
+	if err != nil {
+		t.Fatalf("list --json failed: %v", err)
+	}
+	var apps []models.Application
+	mustJSON(t, stdout, &apps)
+	if len(apps) != 2 {
+		t.Fatalf("got %d apps, want 2", len(apps))
+	}
+	for i, a := range apps {
+		if a.ID != ids[i] {
+			t.Errorf("app %d id = %q, want %q", i, a.ID, ids[i])
+		}
+	}
+}
+
+func TestCLIShowJSONFlagOrder(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	out, _ := runApp(t, workDir, "add", "--company", "Corp1", "--role", "Engineer")
+	id := extractAppID(out)
+
+	for _, args := range [][]string{{"show", id, "--json"}, {"show", "--json", id}} {
+		stdout, _, err := runAppSplit(t, workDir, args...)
+		if err != nil {
+			t.Fatalf("%v failed: %v", args, err)
+		}
+		var app models.Application
+		mustJSON(t, stdout, &app)
+		if app.ID != id {
+			t.Errorf("%v: id = %q, want %q", args, app.ID, id)
+		}
+	}
+
+	stdout, stderr, err := runAppSplit(t, workDir, "show", "app-missing", "--json")
+	if err == nil || stdout != "" || !strings.Contains(stderr, "not found") {
+		t.Errorf("missing id in json mode: err=%v stdout=%q stderr=%q", err, stdout, stderr)
+	}
+}
+
+func TestCLIStatsJSON(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	runApp(t, workDir, "add", "--company", "Corp1", "--role", "Engineer", "--status", "applied")
+	runApp(t, workDir, "add", "--company", "Corp2", "--role", "Engineer", "--status", "interviewing")
+
+	stdout, _, err := runAppSplit(t, workDir, "stats", "--json")
+	if err != nil {
+		t.Fatalf("stats --json failed: %v", err)
+	}
+	var st appStats
+	mustJSON(t, stdout, &st)
+	if st.Total != 2 || st.ByStatus["interviewing"] != 1 || st.ByStatus["offer"] != 0 || st.ResponseRate != 50 {
+		t.Errorf("unexpected stats: %+v", st)
+	}
+}
+
+func TestCLIKBShowJSON(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "contact",
+		"--data", `{"name":"Jane Roe","email":"jane@example.com"}`)
+	runApp(t, workDir, "kb", "add", "--type", "context", "--category", "preference",
+		"--content", "Prefers remote work")
+
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"kb", "show", "--json"}, 2},
+		{[]string{"kb", "show", "profile", "--json"}, 1},
+		{[]string{"kb", "show", "--json", "profile"}, 1},
+	} {
+		stdout, _, err := runAppSplit(t, workDir, tc.args...)
+		if err != nil {
+			t.Fatalf("%v failed: %v", tc.args, err)
+		}
+		var entries []models.KBEntry
+		mustJSON(t, stdout, &entries)
+		if len(entries) != tc.want {
+			t.Errorf("%v: got %d entries, want %d", tc.args, len(entries), tc.want)
+		}
 	}
 }

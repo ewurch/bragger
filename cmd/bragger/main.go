@@ -152,7 +152,7 @@ func main() {
 	case "add":
 		cmdAdd(store, os.Args[2:])
 	case "list":
-		cmdList(store)
+		cmdList(store, os.Args[2:])
 	case "update":
 		if len(os.Args) < 3 {
 			fmt.Println("Usage: bragger update <id> [flags]")
@@ -166,13 +166,9 @@ func main() {
 		}
 		cmdRemove(store, os.Args[2])
 	case "show":
-		if len(os.Args) < 3 {
-			fmt.Println("Usage: bragger show <id>")
-			os.Exit(1)
-		}
-		cmdShow(store, os.Args[2])
+		cmdShow(store, os.Args[2:])
 	case "stats":
-		cmdStats(store)
+		cmdStats(store, os.Args[2:])
 	case "upgrade":
 		cmdUpgrade()
 	case "version":
@@ -201,11 +197,11 @@ Usage:
 Commands:
   init             Initialize a Bragger workspace in the current directory
   add              Add a new application
-  list             List all applications
-  show <id>        Show details of an application
+  list             List all applications (--json for machine-readable output)
+  show <id>        Show details of an application (--json for machine-readable output)
   update <id>      Update an application
   remove <id>      Remove an application
-  stats            Show application statistics
+  stats            Show application statistics (--json for machine-readable output)
   kb <subcommand>  Manage candidate knowledge base (run 'bragger kb' for details)
   upgrade          Upgrade workspace to latest version
   version          Show CLI and workspace version
@@ -234,12 +230,16 @@ Examples:
   bragger add --company "Acme" --role "Engineer" --jd-file ./jd.txt
   bragger add --company "Old" --role "Dev" --date "2025-01-15" --status "interviewing"
   bragger list
+  bragger list --json                                    # JSON array on stdout
   bragger show app-a1b2c3d4
+  bragger show app-a1b2c3d4 --json
+  bragger stats --json
   bragger update app-a1b2c3d4                            # Interactive mode
   bragger update app-a1b2c3d4 --status "interviewing"    # Flag mode (quick)
   bragger update app-a1b2c3d4 --status "offer" --notes "Accepted!"
   bragger remove app-a1b2c3d4
   bragger kb show                                        # Show knowledge base
+  bragger kb show --json                                 # Knowledge base as JSON
   bragger kb add --type profile --category contact --data '{"name":"John"}'`)
 }
 
@@ -331,11 +331,27 @@ func cmdAdd(store *storage.Storage, args []string) {
 	fmt.Printf("Date Applied: %s\n", app.DateApplied)
 }
 
-func cmdList(store *storage.Storage) {
+func cmdList(store *storage.Storage, args []string) {
+	fs := flag.NewFlagSet("list", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "Print applications as JSON")
+	fs.Parse(args)
+
 	apps, err := store.Load()
 	if err != nil {
-		fmt.Printf("Error loading applications: %v\n", err)
+		if *asJSON {
+			fmt.Fprintf(os.Stderr, "Error loading applications: %v\n", err)
+		} else {
+			fmt.Printf("Error loading applications: %v\n", err)
+		}
 		os.Exit(1)
+	}
+
+	if *asJSON {
+		if apps == nil {
+			apps = []*models.Application{}
+		}
+		exitOnJSONError(printJSON(apps))
+		return
 	}
 
 	if len(apps) == 0 {
@@ -361,15 +377,32 @@ func cmdList(store *storage.Storage) {
 	fmt.Printf("\nTotal: %d applications\n", len(apps))
 }
 
-func cmdShow(store *storage.Storage, id string) {
-	app, err := store.Get(id)
-	if errors.Is(err, os.ErrNotExist) {
-		fmt.Printf("Application not found: %s\n", id)
+func cmdShow(store *storage.Storage, args []string) {
+	fs := flag.NewFlagSet("show", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "Print the application as JSON")
+	id, err := parseIDArgs(fs, args)
+	if err != nil {
+		fmt.Println("Usage: bragger show <id> [--json]")
 		os.Exit(1)
 	}
+
+	app, err := store.Get(id)
 	if err != nil {
-		fmt.Println(err)
+		msg := err.Error()
+		if errors.Is(err, os.ErrNotExist) {
+			msg = fmt.Sprintf("Application not found: %s", id)
+		}
+		if *asJSON {
+			fmt.Fprintln(os.Stderr, msg)
+		} else {
+			fmt.Println(msg)
+		}
 		os.Exit(1)
+	}
+
+	if *asJSON {
+		exitOnJSONError(printJSON(app))
+		return
 	}
 
 	fmt.Printf("ID:           %s\n", app.ID)
@@ -557,58 +590,110 @@ func cmdVersion() {
 	}
 }
 
+// appStats summarises applications for the stats command.
+type appStats struct {
+	Total         int            `json:"total"`
+	ByStatus      map[string]int `json:"by_status"`
+	ByMonth       map[string]int `json:"by_month"`
+	ResponseRate  float64        `json:"response_rate"`
+	InterviewRate float64        `json:"interview_rate"`
+	OfferRate     float64        `json:"offer_rate"`
+}
+
+// computeStats counts applications by status and by month (the last 6 months
+// that have applications) and derives the response, interview and offer rates
+// as percentages.
+func computeStats(apps []*models.Application) appStats {
+	st := appStats{
+		Total: len(apps),
+		ByStatus: map[string]int{
+			string(models.StatusApplied):      0,
+			string(models.StatusInterviewing): 0,
+			string(models.StatusRejected):     0,
+			string(models.StatusOffer):        0,
+		},
+		ByMonth: map[string]int{},
+	}
+
+	monthCounts := make(map[string]int)
+	for _, app := range apps {
+		st.ByStatus[string(app.Status)]++
+		if len(app.DateApplied) >= 7 {
+			monthCounts[app.DateApplied[:7]]++ // YYYY-MM
+		}
+	}
+
+	months := sortedMonthsDesc(monthCounts)
+	if len(months) > 6 {
+		months = months[:6]
+	}
+	for _, m := range months {
+		st.ByMonth[m] = monthCounts[m]
+	}
+
+	if st.Total > 0 {
+		total := float64(st.Total)
+		st.ResponseRate = float64(st.responded()) / total * 100
+		st.InterviewRate = float64(st.interviewed()) / total * 100
+		st.OfferRate = float64(st.ByStatus[string(models.StatusOffer)]) / total * 100
+	}
+	return st
+}
+
+func (s appStats) responded() int {
+	return s.ByStatus[string(models.StatusInterviewing)] + s.ByStatus[string(models.StatusRejected)] + s.ByStatus[string(models.StatusOffer)]
+}
+
+func (s appStats) interviewed() int {
+	return s.ByStatus[string(models.StatusInterviewing)] + s.ByStatus[string(models.StatusOffer)]
+}
+
+// sortedMonthsDesc returns the keys of counts, newest first.
+func sortedMonthsDesc(counts map[string]int) []string {
+	months := make([]string, 0, len(counts))
+	for month := range counts {
+		months = append(months, month)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(months)))
+	return months
+}
+
 // cmdStats displays application statistics
-func cmdStats(store *storage.Storage) {
+func cmdStats(store *storage.Storage, args []string) {
+	fs := flag.NewFlagSet("stats", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "Print statistics as JSON")
+	fs.Parse(args)
+
 	apps, err := store.Load()
 	if err != nil {
-		fmt.Printf("Error loading applications: %v\n", err)
+		if *asJSON {
+			fmt.Fprintf(os.Stderr, "Error loading applications: %v\n", err)
+		} else {
+			fmt.Printf("Error loading applications: %v\n", err)
+		}
 		os.Exit(1)
 	}
 
+	st := computeStats(apps)
+
+	if *asJSON {
+		exitOnJSONError(printJSON(st))
+		return
+	}
+
 	// Empty state
-	if len(apps) == 0 {
+	if st.Total == 0 {
 		fmt.Println("No applications yet.")
 		fmt.Println("Run 'bragger add' to track your first application.")
 		return
 	}
 
-	// Count by status
-	statusCounts := map[models.Status]int{
-		models.StatusApplied:      0,
-		models.StatusInterviewing: 0,
-		models.StatusRejected:     0,
-		models.StatusOffer:        0,
-	}
-	for _, app := range apps {
-		statusCounts[app.Status]++
-	}
-
-	// Count by month
-	monthCounts := make(map[string]int)
-	for _, app := range apps {
-		if len(app.DateApplied) >= 7 {
-			month := app.DateApplied[:7] // YYYY-MM
-			monthCounts[month]++
-		}
-	}
-
-	// Sort months descending (newest first)
-	months := make([]string, 0, len(monthCounts))
-	for month := range monthCounts {
-		months = append(months, month)
-	}
-	sort.Sort(sort.Reverse(sort.StringSlice(months)))
-
-	// Limit to last 6 months
-	if len(months) > 6 {
-		months = months[:6]
-	}
-
-	total := len(apps)
+	total := st.Total
+	months := sortedMonthsDesc(st.ByMonth)
 
 	// Find max count for bar scaling
 	maxCount := 0
-	for _, count := range statusCounts {
+	for _, count := range st.ByStatus {
 		if count > maxCount {
 			maxCount = count
 		}
@@ -629,7 +714,7 @@ func cmdStats(store *storage.Storage) {
 	}
 
 	for _, status := range statuses {
-		count := statusCounts[status]
+		count := st.ByStatus[string(status)]
 		pct := float64(count) / float64(total) * 100
 		bar := renderBar(count, maxCount, 20)
 		fmt.Printf("  %-14s %3d  %-20s  %5.1f%%\n", string(status)+":", count, bar, pct)
@@ -643,7 +728,7 @@ func cmdStats(store *storage.Storage) {
 	if len(months) > 0 {
 		fmt.Println("By Month (last 6 months):")
 		for _, month := range months {
-			count := monthCounts[month]
+			count := st.ByMonth[month]
 			label := "applications"
 			if count == 1 {
 				label = "application"
@@ -653,18 +738,17 @@ func cmdStats(store *storage.Storage) {
 		fmt.Println()
 	}
 
-	// Calculate metrics
-	responded := statusCounts[models.StatusInterviewing] + statusCounts[models.StatusRejected] + statusCounts[models.StatusOffer]
-	interviewed := statusCounts[models.StatusInterviewing] + statusCounts[models.StatusOffer]
-	offers := statusCounts[models.StatusOffer]
+	fmt.Printf("Response Rate: %.0f%% (%d of %d received a response)\n", st.ResponseRate, st.responded(), total)
+	fmt.Printf("Interview Rate: %.0f%% (%d of %d reached interview stage or beyond)\n", st.InterviewRate, st.interviewed(), total)
+	fmt.Printf("Offer Rate: %.0f%% (%d of %d)\n", st.OfferRate, st.ByStatus[string(models.StatusOffer)], total)
+}
 
-	responseRate := float64(responded) / float64(total) * 100
-	interviewRate := float64(interviewed) / float64(total) * 100
-	offerRate := float64(offers) / float64(total) * 100
-
-	fmt.Printf("Response Rate: %.0f%% (%d of %d received a response)\n", responseRate, responded, total)
-	fmt.Printf("Interview Rate: %.0f%% (%d of %d reached interview stage or beyond)\n", interviewRate, interviewed, total)
-	fmt.Printf("Offer Rate: %.0f%% (%d of %d)\n", offerRate, offers, total)
+// exitOnJSONError reports a JSON encoding failure on stderr and exits.
+func exitOnJSONError(err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error encoding JSON: %v\n", err)
+		os.Exit(1)
+	}
 }
 
 // renderBar creates an ASCII bar chart

@@ -20,6 +20,7 @@ Usage:
 
 Subcommands:
   show [profile|context]   Show knowledge base entries (all, profile only, or context only)
+                           Add --json for machine-readable output
   context                  Export full KB in LLM-friendly markdown format
   add                      Add a new KB entry
   update <id>              Update an existing KB entry
@@ -113,13 +114,14 @@ func cmdKB(store *storage.KBStorage, subcommand string, args []string) {
 }
 
 func cmdKBShow(store *storage.KBStorage, args []string) {
-	filter := ""
-	if len(args) > 0 {
-		filter = args[0]
+	fs := flag.NewFlagSet("kb show", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "Print entries as JSON")
+	filter, err := parseOptionalPositional(fs, args)
+	if err != nil {
+		os.Exit(1)
 	}
 
 	var entries []*models.KBEntry
-	var err error
 
 	switch filter {
 	case "profile":
@@ -134,8 +136,20 @@ func cmdKBShow(store *storage.KBStorage, args []string) {
 	}
 
 	if err != nil {
-		fmt.Printf("Error loading knowledge base: %v\n", err)
+		if *asJSON {
+			fmt.Fprintf(os.Stderr, "Error loading knowledge base: %v\n", err)
+		} else {
+			fmt.Printf("Error loading knowledge base: %v\n", err)
+		}
 		os.Exit(1)
+	}
+
+	if *asJSON {
+		if entries == nil {
+			entries = []*models.KBEntry{}
+		}
+		exitOnJSONError(printJSON(entries))
+		return
 	}
 
 	if len(entries) == 0 {

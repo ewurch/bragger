@@ -84,6 +84,11 @@ bragger list
 # Show details
 bragger show app-a1b2c3d4
 
+# Machine-readable output (used by AI agents)
+bragger list --json
+bragger show app-a1b2c3d4 --json
+bragger stats --json
+
 # Update status
 bragger update app-a1b2c3d4 --status "interviewing" --notes "Phone screen scheduled"
 ```
@@ -120,11 +125,12 @@ The PDF will be created and Finder will open with the file selected for easy upl
 |---------|-------------|
 | `bragger init` | Initialize a new workspace |
 | `bragger add` | Add a new application |
-| `bragger list` | List all applications |
-| `bragger show <id>` | Show application details |
+| `bragger list [--json]` | List all applications |
+| `bragger show <id> [--json]` | Show application details |
+| `bragger stats [--json]` | Show application statistics |
 | `bragger update <id>` | Update an application |
 | `bragger remove <id>` | Remove an application |
-| `bragger kb show` | Show knowledge base entries |
+| `bragger kb show [--json]` | Show knowledge base entries |
 | `bragger kb context` | Export KB in markdown (for AI) |
 | `bragger kb add` | Add a KB entry |
 | `bragger kb update <id>` | Update a KB entry |

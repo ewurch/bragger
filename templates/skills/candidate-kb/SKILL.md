@@ -11,6 +11,8 @@ You help users manage their candidate knowledge base, which stores profile infor
 
 The knowledge base is stored in `candidate-kb.jsonl` in the project root. Each line is a JSON object representing one entry.
 
+Never edit `applications.jsonl` or `candidate-kb.jsonl` directly. bragger refuses to read a file with a malformed line. Read entries with `bragger kb show --json` (also `bragger kb show profile --json` and `bragger kb show context --json`); change data only with `bragger kb` commands.
+
 ## Two-Tier Structure
 
 ### 1. Profile Entries (Structured)
