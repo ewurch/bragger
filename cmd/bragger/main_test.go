@@ -1701,3 +1701,37 @@ func TestCLIUpdateNotesSkipsAutoClose(t *testing.T) {
 		}
 	}
 }
+
+func TestKBUpdateProfileEntryInOtherCategory(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	path := filepath.Join(workDir, "candidate-kb.jsonl")
+	line := `{"id":"kb-0000bbbb","type":"profile","category":"achievement","data":{"x":"y"},"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(line), 0644); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, err := runAppSplit(t, workDir, "kb", "show", "--json")
+	if err != nil || !strings.Contains(stdout, "kb-0000bbbb") {
+		t.Fatalf("entry should show: %v\n%s", err, stdout)
+	}
+
+	before, _ := os.ReadFile(path)
+	for _, bad := range []string{`null`, `[]`, `{"a":1} oops`} {
+		_, _, err := runAppSplit(t, workDir, "kb", "update", "kb-0000bbbb", "--data", bad)
+		if exitCode(err) != 1 {
+			t.Errorf("--data %s: expected exit 1, got %v", bad, err)
+		}
+		if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+			t.Errorf("--data %s changed the file", bad)
+		}
+	}
+
+	if out, err := runApp(t, workDir, "kb", "update", "kb-0000bbbb", "--data", `{"note":"new"}`); err != nil {
+		t.Fatalf("update failed: %v\n%s", err, out)
+	}
+	stdout, _, _ = runAppSplit(t, workDir, "kb", "show", "--json")
+	if !strings.Contains(stdout, `"note": "new"`) && !strings.Contains(stdout, `"note":"new"`) {
+		t.Errorf("data not updated:\n%s", stdout)
+	}
+}

@@ -42,13 +42,8 @@ func IsProfileCategory(category string) bool {
 	return ok
 }
 
-// CheckProfileData parses data as a JSON object and checks it against the
-// category's field table.
-func CheckProfileData(category, data string) (map[string]any, error) {
-	spec, ok := ProfileFields[category]
-	if !ok {
-		return nil, fmt.Errorf("unknown category %q", category)
-	}
+// DecodeDataObject parses data as one JSON object, refusing anything else.
+func DecodeDataObject(data string) (map[string]any, error) {
 	var v any
 	if err := json.Unmarshal([]byte(data), &v); err != nil {
 		return nil, fmt.Errorf("invalid JSON: %v", err)
@@ -56,6 +51,20 @@ func CheckProfileData(category, data string) (map[string]any, error) {
 	m, ok := v.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("--data must be a JSON object")
+	}
+	return m, nil
+}
+
+// CheckProfileData parses data as a JSON object and checks it against the
+// category's field table.
+func CheckProfileData(category, data string) (map[string]any, error) {
+	spec, ok := ProfileFields[category]
+	if !ok {
+		return nil, fmt.Errorf("unknown category %q", category)
+	}
+	m, err := DecodeDataObject(data)
+	if err != nil {
+		return nil, err
 	}
 
 	allowed := append(append([]string{}, spec.Required...), spec.Optional...)

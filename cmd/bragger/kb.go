@@ -246,7 +246,12 @@ func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
 			fatal("--category cannot change on a profile entry")
 		}
 		if flags.data != "" {
-			data, err = models.CheckProfileData(entry.Category, flags.data)
+			if models.IsProfileCategory(entry.Category) {
+				data, err = models.CheckProfileData(entry.Category, flags.data)
+			} else {
+				// Stored as a profile entry under a category with no field table.
+				data, err = models.DecodeDataObject(flags.data)
+			}
 			if err != nil {
 				fatal("%v", err)
 			}
