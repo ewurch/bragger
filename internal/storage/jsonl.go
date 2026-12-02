@@ -36,16 +36,30 @@ func (s *Store[T]) Load() ([]*T, error) {
 	return readJSONL(s.path, s.check)
 }
 
-func (s *Store[T]) Save(items []*T) error {
-	return writeJSONL(s.path, items)
-}
+// Modify passes the stored items to change and saves the list it returns, or
+// nothing when it returns nil. It holds the file's lock from load to save, so
+// parallel bragger commands never overwrite each other's changes.
+func (s *Store[T]) Modify(change func([]*T) ([]*T, error)) error {
+	unlock, err := lock(s.path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
-func (s *Store[T]) Add(item *T) error {
 	items, err := s.Load()
 	if err != nil {
 		return err
 	}
-	return s.Save(append(items, item))
+	if items, err = change(items); err != nil || items == nil {
+		return err
+	}
+	return writeJSONL(s.path, items)
+}
+
+func (s *Store[T]) Add(item *T) error {
+	return s.Modify(func(items []*T) ([]*T, error) {
+		return append(items, item), nil
+	})
 }
 
 func (s *Store[T]) Get(id string) (*T, error) {
@@ -62,29 +76,25 @@ func (s *Store[T]) Get(id string) (*T, error) {
 }
 
 func (s *Store[T]) Update(id string, fn func(*T)) error {
-	items, err := s.Load()
-	if err != nil {
-		return err
-	}
-	for _, item := range items {
-		if s.id(item) == id {
-			fn(item)
-			s.touch(item, time.Now())
-			return s.Save(items)
+	return s.Modify(func(items []*T) ([]*T, error) {
+		for _, item := range items {
+			if s.id(item) == id {
+				fn(item)
+				s.touch(item, time.Now())
+				return items, nil
+			}
 		}
-	}
-	return os.ErrNotExist
+		return nil, os.ErrNotExist
+	})
 }
 
 func (s *Store[T]) Remove(id string) error {
-	items, err := s.Load()
-	if err != nil {
-		return err
-	}
-	for i, item := range items {
-		if s.id(item) == id {
-			return s.Save(append(items[:i], items[i+1:]...))
+	return s.Modify(func(items []*T) ([]*T, error) {
+		for i, item := range items {
+			if s.id(item) == id {
+				return append(items[:i], items[i+1:]...), nil
+			}
 		}
-	}
-	return os.ErrNotExist
+		return nil, os.ErrNotExist
+	})
 }

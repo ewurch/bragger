@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ewurch/bragger/internal/models"
@@ -1727,5 +1729,50 @@ func TestCLIStrayArgumentsSaveNothing(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(kbPath); !bytes.Equal(kbBefore, after) {
 		t.Error("kb update changed candidate-kb.jsonl")
+	}
+}
+
+func TestCLIParallelWritesKeepEveryRecord(t *testing.T) {
+	workDir := setupIntegrationTest(t)
+
+	var wg sync.WaitGroup
+	for i := range 20 {
+		for _, args := range [][]string{
+			{"kb", "add", "--category", "achievement", "--content", fmt.Sprintf("fact %d", i)},
+			{"add", "--company", "Acme", "--role", fmt.Sprintf("Role %d", i)},
+		} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if out, err := runApp(t, workDir, args...); err != nil {
+					t.Errorf("%v: %v\n%s", args, err, out)
+				}
+			}()
+		}
+	}
+	wg.Wait()
+
+	stdout, stderr, err := runAppSplit(t, workDir, "kb", "show", "--json")
+	if err != nil {
+		t.Fatalf("kb show: %v\n%s", err, stderr)
+	}
+	var entries []models.KBEntry
+	mustJSON(t, stdout, &entries)
+	if len(entries) != 20 {
+		t.Errorf("kb has %d entries, want 20", len(entries))
+	}
+
+	stdout, stderr, err = runAppSplit(t, workDir, "list", "--json")
+	if err != nil {
+		t.Fatalf("list: %v\n%s", err, stderr)
+	}
+	var apps []models.Application
+	mustJSON(t, stdout, &apps)
+	if len(apps) != 20 {
+		t.Errorf("list has %d applications, want 20", len(apps))
+	}
+
+	if locks, _ := filepath.Glob(filepath.Join(workDir, "*.lock")); len(locks) > 0 {
+		t.Errorf("lock files left behind: %v", locks)
 	}
 }

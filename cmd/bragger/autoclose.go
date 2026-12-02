@@ -14,21 +14,20 @@ import (
 // any closed, and tells the user on stderr so stdout stays clean for --json.
 // The application skipID, the one the running command targets, is left alone.
 func runAutoClose(store *storage.Storage, now time.Time, skipID string) error {
-	apps, err := store.Load()
-	if err != nil {
-		return err
-	}
-	var candidates []*models.Application
-	for _, a := range apps {
-		if a.ID != skipID {
-			candidates = append(candidates, a)
+	var closed []*models.Application
+	err := store.Modify(func(apps []*models.Application) ([]*models.Application, error) {
+		var candidates []*models.Application
+		for _, a := range apps {
+			if a.ID != skipID {
+				candidates = append(candidates, a)
+			}
 		}
-	}
-	closed := models.AutoClose(candidates, now)
-	if len(closed) == 0 {
-		return nil
-	}
-	if err := store.Save(apps); err != nil {
+		if closed = models.AutoClose(candidates, now); len(closed) == 0 {
+			return nil, nil
+		}
+		return apps, nil
+	})
+	if err != nil || len(closed) == 0 {
 		return err
 	}
 
