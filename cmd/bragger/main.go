@@ -127,17 +127,17 @@ func main() {
 	case "init":
 		cmdInit(args)
 	case "add":
-		cmdAdd(openStore(""), args)
+		cmdAdd(args)
 	case "list":
-		cmdList(openStore(""), args)
+		cmdList(args)
 	case "update":
 		cmdUpdate(args)
 	case "remove":
 		cmdRemove(args)
 	case "show":
-		cmdShow(openStore(""), args)
+		cmdShow(args)
 	case "stats":
-		cmdStats(openStore(""), args)
+		cmdStats(args)
 	case "version":
 		cmdVersion()
 	case "kb":
@@ -200,7 +200,7 @@ Run 'bragger <command> -h' for its flags.
 `, statusList(", "))
 }
 
-func cmdAdd(store *storage.Storage, args []string) {
+func cmdAdd(args []string) {
 	fs := flag.NewFlagSet("add", flag.ExitOnError)
 	flags := registerAppFlags(fs)
 	fs.Parse(args)
@@ -222,7 +222,7 @@ func cmdAdd(store *storage.Storage, args []string) {
 	app := models.NewApplication(flags.company, flags.role)
 	flags.applyToApplication(app, time.Now(), jdContent)
 
-	if err := store.Add(app); err != nil {
+	if err := openStore("").Add(app); err != nil {
 		log.Fatalf("Error adding application: %v", err)
 	}
 
@@ -234,12 +234,13 @@ func cmdAdd(store *storage.Storage, args []string) {
 	fmt.Printf("Date Applied: %s\n", app.DateApplied)
 }
 
-func cmdList(store *storage.Storage, args []string) {
+func cmdList(args []string) {
 	fs := flag.NewFlagSet("list", flag.ExitOnError)
 	asJSON := fs.Bool("json", false, "Print applications as JSON")
 	fs.Parse(args)
+	noStrayArgs(fs)
 
-	apps, err := store.Load()
+	apps, err := openStore("").Load()
 	if err != nil {
 		log.Fatalf("Error loading applications: %v", err)
 	}
@@ -272,7 +273,7 @@ func cmdList(store *storage.Storage, args []string) {
 	fmt.Printf("\nTotal: %d applications\n", len(apps))
 }
 
-func cmdShow(store *storage.Storage, args []string) {
+func cmdShow(args []string) {
 	fs := flag.NewFlagSet("show", flag.ExitOnError)
 	asJSON := fs.Bool("json", false, "Print the application as JSON")
 	id := parseOptionalPositional(fs, args)
@@ -280,7 +281,7 @@ func cmdShow(store *storage.Storage, args []string) {
 		log.Fatal("Usage: bragger show <id> [--json]")
 	}
 
-	app, err := store.Get(id)
+	app, err := openStore("").Get(id)
 	if errors.Is(err, os.ErrNotExist) {
 		log.Fatalf("Application not found: %s", id)
 	}
@@ -338,15 +339,6 @@ func cmdUpdate(args []string) {
 	fs.Parse(args)
 	noStrayArgs(fs)
 
-	store := openStore(id)
-	app, err := store.Get(id)
-	if errors.Is(err, os.ErrNotExist) {
-		log.Fatalf("Application not found: %s", id)
-	}
-	if err != nil {
-		log.Fatal(err)
-	}
-
 	if fs.NFlag() == 0 {
 		fmt.Fprintln(os.Stderr, "Usage: bragger update <id> [flags]")
 		fs.PrintDefaults()
@@ -360,6 +352,15 @@ func cmdUpdate(args []string) {
 	jdContent, err := flags.loadJDContent()
 	if err != nil {
 		log.Fatalf("Error reading JD file: %v", err)
+	}
+
+	store := openStore(id)
+	app, err := store.Get(id)
+	if errors.Is(err, os.ErrNotExist) {
+		log.Fatalf("Application not found: %s", id)
+	}
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	err = store.Update(id, func(a *models.Application) {
@@ -394,8 +395,7 @@ func cmdRemove(args []string) {
 	}
 
 	if !confirm(fmt.Sprintf("Remove application for %s at %s?", app.Role, app.Company)) {
-		fmt.Println("Cancelled.")
-		return
+		log.Fatal("Cancelled.")
 	}
 
 	if err := store.Remove(id); err != nil {
@@ -459,12 +459,13 @@ func (s appStats) interviewed() int {
 }
 
 // cmdStats displays application statistics
-func cmdStats(store *storage.Storage, args []string) {
+func cmdStats(args []string) {
 	fs := flag.NewFlagSet("stats", flag.ExitOnError)
 	asJSON := fs.Bool("json", false, "Print statistics as JSON")
 	fs.Parse(args)
+	noStrayArgs(fs)
 
-	apps, err := store.Load()
+	apps, err := openStore("").Load()
 	if err != nil {
 		log.Fatalf("Error loading applications: %v", err)
 	}

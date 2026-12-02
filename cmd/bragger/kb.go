@@ -291,8 +291,7 @@ func cmdKBRemove(store *storage.KBStorage, args []string) {
 
 	// Show what will be deleted
 	if !confirm(fmt.Sprintf("Remove entry %s (%s/%s)?", entry.ID, entry.Type, entry.Category)) {
-		fmt.Println("Cancelled.")
-		return
+		log.Fatal("Cancelled.")
 	}
 
 	if err := store.Remove(id); err != nil {

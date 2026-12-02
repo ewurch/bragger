@@ -852,24 +852,28 @@ func TestCLIRemoveConfirm(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		id   string
-		list []string
-		gone string
+		file string
 	}{
-		{"remove", appID, []string{"list"}, "Acme"},
-		{"kb remove", kbID, []string{"kb", "show"}, "Jane Roe"},
+		{"remove", appID, "applications.jsonl"},
+		{"kb remove", kbID, "candidate-kb.jsonl"},
 	} {
-		rm := strings.Fields(tc.name)
-		if o, err := runAppStdin(t, workDir, "n\n", append(rm, tc.id)...); err != nil {
-			t.Fatalf("%s n failed: %v\n%s", tc.name, err, o)
+		rm := append(strings.Fields(tc.name), tc.id)
+		path := filepath.Join(workDir, tc.file)
+		before, _ := os.ReadFile(path)
+		for _, stdin := range []string{"n\n", ""} {
+			o, err := runAppStdin(t, workDir, stdin, rm...)
+			if exitCode(err) != 1 || !strings.Contains(o, "Cancelled.") {
+				t.Errorf("%s with stdin %q: exit %d\n%s", tc.name, stdin, exitCode(err), o)
+			}
+			if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+				t.Errorf("%s with stdin %q changed %s", tc.name, stdin, tc.file)
+			}
 		}
-		if o, _ := runApp(t, workDir, tc.list...); !strings.Contains(o, tc.gone) {
-			t.Errorf("%s: record should remain after n:\n%s", tc.name, o)
-		}
-		if o, err := runAppStdin(t, workDir, "YES\n", append(rm, tc.id)...); err != nil {
+		if o, err := runAppStdin(t, workDir, "YES\n", rm...); err != nil {
 			t.Fatalf("%s YES failed: %v\n%s", tc.name, err, o)
 		}
-		if o, _ := runApp(t, workDir, tc.list...); strings.Contains(o, tc.gone) {
-			t.Errorf("%s: record should be gone after YES:\n%s", tc.name, o)
+		if after, _ := os.ReadFile(path); bytes.Contains(after, []byte(tc.id)) {
+			t.Errorf("%s: record should be gone after YES:\n%s", tc.name, after)
 		}
 	}
 }
@@ -1774,5 +1778,55 @@ func TestCLIParallelWritesKeepEveryRecord(t *testing.T) {
 
 	if locks, _ := filepath.Glob(filepath.Join(workDir, "*.lock")); len(locks) > 0 {
 		t.Errorf("lock files left behind: %v", locks)
+	}
+}
+
+func TestCLIReadCommandsRefuseStrayArguments(t *testing.T) {
+	workDir := setupIntegrationTest(t)
+	writeRawApps(t, workDir, quietAppLine("app-aaaa0001", "Acme", 1))
+
+	for _, tc := range []struct {
+		args  []string
+		stray string
+	}{
+		{[]string{"show", "app-aaaa0001", "extra", "--json"}, "extra"},
+		{[]string{"kb", "show", "contact", "x", "--json"}, "x"},
+		{[]string{"list", "foo", "--json"}, "foo"},
+		{[]string{"stats", "foo"}, "foo"},
+	} {
+		stdout, stderr, err := runAppSplit(t, workDir, tc.args...)
+		if exitCode(err) != 1 || stdout != "" || !strings.Contains(stderr, `"`+tc.stray+`"`) {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", tc.args, exitCode(err), stdout, stderr)
+		}
+	}
+}
+
+func TestCLIRefusedCommandsTouchNoData(t *testing.T) {
+	workDir := setupIntegrationTest(t)
+	writeRawApps(t, workDir, "{not json")
+	for _, cmd := range []string{"add", "list", "show", "stats"} {
+		if _, stderr, err := runAppSplit(t, workDir, cmd, "-h"); err != nil {
+			t.Errorf("%s -h with a malformed file: %v\n%s", cmd, err, stderr)
+		}
+	}
+
+	// update targets app-bbbb0002 so auto-close would not skip the quiet one.
+	path := filepath.Join(workDir, "applications.jsonl")
+	for _, tc := range []struct {
+		args   []string
+		reason string
+	}{
+		{[]string{"add", "--company", "Acme", "--role", "Senior", "Engineer"}, `"Engineer"`},
+		{[]string{"update", "app-bbbb0002", "--status", "bogus"}, "--status must be one of"},
+	} {
+		writeRawApps(t, workDir, quietAppLine("app-aaaa0001", "Acme", 45))
+		before, _ := os.ReadFile(path)
+		_, stderr, err := runAppSplit(t, workDir, tc.args...)
+		if exitCode(err) != 1 || !strings.Contains(stderr, tc.reason) {
+			t.Errorf("%v: exit %d, stderr %s", tc.args, exitCode(err), stderr)
+		}
+		if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+			t.Errorf("%v changed the file:\n%s", tc.args, after)
+		}
 	}
 }

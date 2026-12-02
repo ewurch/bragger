@@ -9,14 +9,19 @@ import (
 )
 
 // parseOptionalPositional parses args into fs, accepting one positional
-// argument either before or after the flags. It returns "" when there is none.
+// argument either before or after the flags, and exits on any other. It
+// returns "" when there is none.
 func parseOptionalPositional(fs *flag.FlagSet, args []string) string {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		fs.Parse(args[1:])
+		noStrayArgs(fs)
 		return args[0]
 	}
 	fs.Parse(args)
-	return fs.Arg(0)
+	if fs.NArg() == 0 {
+		return ""
+	}
+	return parseOptionalPositional(fs, fs.Args())
 }
 
 // idArg splits the id that leads the arguments of update and remove. Without
