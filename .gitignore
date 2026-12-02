@@ -7,11 +7,15 @@ bin/
 # macOS
 .DS_Store
 
-# Workspace files (for development testing)
+# Workspace files: never commit personal job-search data to this public repo.
+# Use a separate private workspace (bragger init) for real data.
 applications.jsonl
 candidate-kb.jsonl
+*.jsonl.bak
+output/
 outputs/
 .bragger/
+jd.txt
 
 # Personal files that may be accidentally created
 *.pdf

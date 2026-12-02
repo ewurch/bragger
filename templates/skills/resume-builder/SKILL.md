@@ -476,7 +476,7 @@ Generate HTML following this structure:
 ## Delivery Instructions
 
 1. Generate the complete HTML file
-2. Create directory `outputs/[company]_[role]/` (e.g., `outputs/epam_genai_python/`)
+2. Create directory `outputs/[company]_[role]/` (e.g., `outputs/acme_backend_engineer/`)
 3. Save the file as `resume.html` inside that directory
 4. Instruct user to generate PDF:
    ```
@@ -526,7 +526,7 @@ Present the report in this format:
 ### Missing Keywords
 | Keyword | Category | Suggestion |
 |---------|----------|------------|
-| Kubernetes | Technical | Add to Skills section or mention in Labrynth role |
+| Kubernetes | Technical | Add to Skills section or mention in [Company] role |
 | Agile | Methodology | Include in work experience bullets |
 | CI/CD | Technical | Mention in MLOps context |
 ...
@@ -548,13 +548,13 @@ If yes, update the resume and regenerate the analysis to confirm improvement.
 
 ## Example Prompt Handling
 
-**User**: "Based on the following job description, create the most well suited resume version for this role, take into account that this company is EU based and I have Italian citizenship"
+**User**: "Based on the following job description, create the most well suited resume version for this role, take into account that this company is EU based and I have EU citizenship"
 
 **Response approach**:
 1. Read the provided LinkedIn PDF using the Read tool
 2. Analyze the job description for keywords and requirements
 3. Apply EU formatting rules (longer format OK, include citizenship)
-4. Highlight Italian citizenship for work authorization
+4. Highlight EU citizenship for work authorization
 5. Generate tailored HTML resume
 6. Create outputs/[company]_[role]/ directory
 7. Save as resume.html

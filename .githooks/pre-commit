@@ -1,0 +1,20 @@
+#!/bin/sh
+# Block personal job-search data from being committed to this public repo.
+# Enable once per clone:  git config core.hooksPath .githooks
+bad=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '(^|/)(applications\.jsonl|candidate-kb\.jsonl|jd\.txt)$|\.pdf$|(^|/)outputs?/' | grep -v '^testdata/' || true)
+if [ -n "$bad" ]; then
+  echo "pre-commit: refusing to commit files that look like personal job-search data:" >&2
+  echo "$bad" | sed 's/^/  /' >&2
+  echo "Keep real data in your private workspace. Bypass only if you are sure: git commit --no-verify" >&2
+  exit 1
+fi
+denylist="${BRAGGER_PII_DENYLIST:-$HOME/.config/bragger/pii-denylist}"
+if [ -f "$denylist" ]; then
+  hits=$(git diff --cached -U0 --diff-filter=ACMR | grep '^+' | grep -v '^+++' | grep -iEf "$denylist" || true)
+  if [ -n "$hits" ]; then
+    echo "pre-commit: staged lines match your PII denylist ($denylist):" >&2
+    echo "$hits" | cut -c1-120 | sed 's/^/  /' >&2
+    exit 1
+  fi
+fi
+exit 0
