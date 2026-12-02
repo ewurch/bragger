@@ -1523,7 +1523,7 @@ func TestCLILoadErrorKeepsOwnWords(t *testing.T) {
 	defer cleanup()
 	writeRawApps(t, workDir, `{"id":"app-aaaa0001",}`)
 	_, stderr, err := runAppSplit(t, workDir, "list")
-	if err == nil || !strings.HasPrefix(stderr, "Error: applications.jsonl line 1: invalid JSON") || strings.Contains(stderr, "closing quiet") {
+	if err == nil || !strings.HasPrefix(stderr, "Error: applications.jsonl line 1: ") || !strings.HasSuffix(strings.TrimSpace(stderr), ". Fix or remove that line; bragger will not read or save the file until then.") {
 		t.Errorf("err=%v stderr=%s", err, stderr)
 	}
 }

@@ -105,7 +105,7 @@ func (a *Application) Validate() error {
 	}
 	last := a.timelineStatus()
 	if a.Status != last {
-		return fmt.Errorf("status %q does not match the timeline (last status: %q). Fix that line by hand.", a.Status, last)
+		return fmt.Errorf("status %q does not match the timeline (last status: %q).", a.Status, last)
 	}
 	return nil
 }
@@ -115,7 +115,7 @@ func unknownStatusError(s Status) error {
 	for i, v := range AllStatuses {
 		names[i] = string(v)
 	}
-	return fmt.Errorf("unknown status %q (valid: %s). Fix that line by hand.", s, strings.Join(names, ", "))
+	return fmt.Errorf("unknown status %q (valid: %s).", s, strings.Join(names, ", "))
 }
 
 // timelineStatus is the status the timeline ends on: the last status event,

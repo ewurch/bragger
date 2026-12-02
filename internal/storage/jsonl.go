@@ -9,90 +9,82 @@ import (
 
 const DefaultFilePath = "applications.jsonl"
 
-type Storage struct {
-	filePath string
+// Store keeps a list of *T in one JSONL file. check, when set, refuses bad
+// records on load; touch stamps a record's UpdatedAt on Update.
+type Store[T any] struct {
+	path  string
+	check func(*T) error
+	id    func(*T) string
+	touch func(*T, time.Time)
 }
 
-func New(filePath string) *Storage {
-	if filePath == "" {
-		filePath = DefaultFilePath
+type Storage = Store[models.Application]
+
+func New(path string) *Storage {
+	if path == "" {
+		path = DefaultFilePath
 	}
-	return &Storage{filePath: filePath}
+	return &Storage{
+		path:  path,
+		check: func(a *models.Application) error { return a.Validate() },
+		id:    func(a *models.Application) string { return a.ID },
+		touch: func(a *models.Application, t time.Time) { a.UpdatedAt = t },
+	}
 }
 
-func (s *Storage) Load() ([]*models.Application, error) {
-	return readJSONL(s.filePath, func(a *models.Application) error { return a.Validate() })
+func (s *Store[T]) Load() ([]*T, error) {
+	return readJSONL(s.path, s.check)
 }
 
-func (s *Storage) Save(apps []*models.Application) error {
-	return writeJSONL(s.filePath, apps)
+func (s *Store[T]) Save(items []*T) error {
+	return writeJSONL(s.path, items)
 }
 
-func (s *Storage) Add(app *models.Application) error {
-	apps, err := s.Load()
+func (s *Store[T]) Add(item *T) error {
+	items, err := s.Load()
 	if err != nil {
 		return err
 	}
-	apps = append(apps, app)
-	return s.Save(apps)
+	return s.Save(append(items, item))
 }
 
-func (s *Storage) Update(id string, updateFn func(*models.Application)) error {
-	apps, err := s.Load()
-	if err != nil {
-		return err
-	}
-
-	found := false
-	for _, app := range apps {
-		if app.ID == id {
-			updateFn(app)
-			app.UpdatedAt = time.Now()
-			found = true
-			break
-		}
-	}
-
-	if !found {
-		return os.ErrNotExist
-	}
-
-	return s.Save(apps)
-}
-
-func (s *Storage) Remove(id string) error {
-	apps, err := s.Load()
-	if err != nil {
-		return err
-	}
-
-	var filtered []*models.Application
-	found := false
-	for _, app := range apps {
-		if app.ID == id {
-			found = true
-			continue
-		}
-		filtered = append(filtered, app)
-	}
-
-	if !found {
-		return os.ErrNotExist
-	}
-
-	return s.Save(filtered)
-}
-
-func (s *Storage) Get(id string) (*models.Application, error) {
-	apps, err := s.Load()
+func (s *Store[T]) Get(id string) (*T, error) {
+	items, err := s.Load()
 	if err != nil {
 		return nil, err
 	}
-
-	for _, app := range apps {
-		if app.ID == id {
-			return app, nil
+	for _, item := range items {
+		if s.id(item) == id {
+			return item, nil
 		}
 	}
 	return nil, os.ErrNotExist
+}
+
+func (s *Store[T]) Update(id string, fn func(*T)) error {
+	items, err := s.Load()
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if s.id(item) == id {
+			fn(item)
+			s.touch(item, time.Now())
+			return s.Save(items)
+		}
+	}
+	return os.ErrNotExist
+}
+
+func (s *Store[T]) Remove(id string) error {
+	items, err := s.Load()
+	if err != nil {
+		return err
+	}
+	for i, item := range items {
+		if s.id(item) == id {
+			return s.Save(append(items[:i], items[i+1:]...))
+		}
+	}
+	return os.ErrNotExist
 }

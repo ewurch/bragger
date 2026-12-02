@@ -31,16 +31,16 @@ func setupTestStorage(t *testing.T) (*Storage, string, func()) {
 func TestStorageNew(t *testing.T) {
 	t.Run("default path", func(t *testing.T) {
 		store := New("")
-		if store.filePath != DefaultFilePath {
-			t.Errorf("expected default path %q, got %q", DefaultFilePath, store.filePath)
+		if store.path != DefaultFilePath {
+			t.Errorf("expected default path %q, got %q", DefaultFilePath, store.path)
 		}
 	})
 
 	t.Run("custom path", func(t *testing.T) {
 		customPath := "/tmp/custom.jsonl"
 		store := New(customPath)
-		if store.filePath != customPath {
-			t.Errorf("expected path %q, got %q", customPath, store.filePath)
+		if store.path != customPath {
+			t.Errorf("expected path %q, got %q", customPath, store.path)
 		}
 	})
 }
