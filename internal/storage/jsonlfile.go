@@ -51,7 +51,11 @@ func readJSONL[T any](path string, check func(*T) error) ([]*T, error) {
 			if m := unknownFieldRe.FindStringSubmatch(err.Error()); m != nil {
 				return nil, fmt.Errorf("%s line %d: unknown field %q. It was written by a different bragger version or edited by hand. Fix or remove that line.", name, n, m[1])
 			}
-			return nil, fmt.Errorf("%s line %d: invalid JSON (%v). Fix or remove that line; bragger will not read or save the file until then.", name, n, err)
+			var syntaxErr *json.SyntaxError
+			if errors.As(err, &syntaxErr) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return nil, fmt.Errorf("%s line %d: invalid JSON (%v). Fix or remove that line; bragger will not read or save the file until then.", name, n, err)
+			}
+			return nil, fmt.Errorf("%s line %d: invalid value (%v). Fix or remove that line; bragger will not read or save the file until then.", name, n, err)
 		}
 		if _, err := dec.Token(); err != io.EOF {
 			return nil, fmt.Errorf("%s line %d: invalid JSON (unexpected data after the first value). Fix or remove that line; bragger will not read or save the file until then.", name, n)
@@ -70,8 +74,16 @@ func readJSONL[T any](path string, check func(*T) error) ([]*T, error) {
 }
 
 // writeJSONL writes items to a temp file beside path and renames it over path,
-// so a failed save leaves the original untouched.
+// so a failed save leaves the original untouched. It keeps the file's
+// permissions and writes through a symlink to its target.
 func writeJSONL[T any](path string, items []*T) (err error) {
+	perm := os.FileMode(0644)
+	if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
+		path = resolved
+		if info, serr := os.Stat(path); serr == nil {
+			perm = info.Mode().Perm()
+		}
+	}
 	dir, base := filepath.Dir(path), filepath.Base(path)
 	tmp, err := os.CreateTemp(dir, base+".tmp-*")
 	if err != nil {
@@ -106,7 +118,7 @@ func writeJSONL[T any](path string, items []*T) (err error) {
 	if err = tmp.Close(); err != nil {
 		return err
 	}
-	if err = os.Chmod(tmp.Name(), 0644); err != nil {
+	if err = os.Chmod(tmp.Name(), perm); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
