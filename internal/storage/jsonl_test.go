@@ -3,7 +3,9 @@ package storage
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ewurch/bragger/internal/models"
 )
@@ -50,7 +52,7 @@ func TestStorageAddAndLoad(t *testing.T) {
 	app := models.NewApplication("TestCorp", "Engineer")
 	app.JDURL = "https://example.com/job"
 	app.JDContent = "Test job description"
-	app.Notes = "Test notes"
+	app.AddNote("Test notes", time.Now())
 
 	// Add application
 	if err := store.Add(app); err != nil {
@@ -130,7 +132,7 @@ func TestStorageUpdate(t *testing.T) {
 
 	t.Run("update status", func(t *testing.T) {
 		err := store.Update(app.ID, func(a *models.Application) {
-			a.Status = models.StatusInterviewing
+			a.SetStatus(models.StatusInterviewing, time.Now(), false)
 		})
 		if err != nil {
 			t.Fatalf("failed to update: %v", err)
@@ -144,21 +146,22 @@ func TestStorageUpdate(t *testing.T) {
 
 	t.Run("update notes", func(t *testing.T) {
 		err := store.Update(app.ID, func(a *models.Application) {
-			a.Notes = "Updated notes"
+			a.AddNote("Updated notes", time.Now())
 		})
 		if err != nil {
 			t.Fatalf("failed to update: %v", err)
 		}
 
 		updated, _ := store.Get(app.ID)
-		if updated.Notes != "Updated notes" {
-			t.Errorf("expected notes 'Updated notes', got %q", updated.Notes)
+		last := updated.History[len(updated.History)-1]
+		if last.Note != "Updated notes" {
+			t.Errorf("expected last note 'Updated notes', got %q", last.Note)
 		}
 	})
 
 	t.Run("update non-existing ID", func(t *testing.T) {
 		err := store.Update("app-nonexistent", func(a *models.Application) {
-			a.Notes = "test"
+			a.AddNote("test", time.Now())
 		})
 		if err == nil {
 			t.Error("expected error for non-existent ID")
@@ -226,5 +229,136 @@ Requirements:
 
 	if loaded.JDContent != multilineJD {
 		t.Errorf("multiline JD content not preserved.\nExpected:\n%s\n\nGot:\n%s", multilineJD, loaded.JDContent)
+	}
+}
+
+func TestStorageLoadRefusesStatusMismatch(t *testing.T) {
+	store, path, cleanup := setupTestStorage(t)
+	defer cleanup()
+
+	content := `{"id":"app-a","company":"B","role":"R","status":"applied","date_applied":"2026-01-01"}` + "\n" +
+		`{"id":"app-b","company":"C","role":"R","status":"offer","date_applied":"2026-01-02"}` + "\n"
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := store.Load()
+	if err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Fatalf("expected error naming line 2, got %v", err)
+	}
+}
+
+const legacyLines = `{"id":"app-aaaa0001","company":"Acme","role":"Dev","status":"interviewing","date_applied":"2026-01-02","notes":"Referral\nsaid \"great\" — ok ✓","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-02-03T10:00:00Z"}
+{"id":"app-aaaa0002","company":"Beta","role":"Dev","status":"applied","date_applied":"2026-01-05","created_at":"2026-01-05T09:00:00Z","updated_at":"2026-01-05T09:00:00Z"}
+{"id":"app-aaaa0003","company":"Gamma","role":"Dev","status":"rejected","date_applied":"2026-01-06","created_at":"2026-01-06T09:00:00Z","updated_at":"2026-01-07T09:00:00Z"}
+`
+
+func TestMigrateToTimelineBackup(t *testing.T) {
+	store, path, cleanup := setupTestStorage(t)
+	defer cleanup()
+	os.WriteFile(path, []byte(legacyLines), 0644)
+	backup := filepath.Join(filepath.Dir(path), "bk", "0.4.0", "applications.jsonl")
+
+	n, _, err := store.MigrateToTimeline(backup)
+	if err != nil || n != 2 {
+		t.Fatalf("got %d, %v; want 2, nil", n, err)
+	}
+	got, _ := os.ReadFile(backup)
+	if string(got) != legacyLines {
+		t.Errorf("backup differs from original:\n%s", got)
+	}
+	apps, err := store.Load()
+	if err != nil {
+		t.Fatalf("Load after migration: %v", err)
+	}
+	if apps[0].History[0].Note != "Referral\nsaid \"great\" — ok ✓" {
+		t.Errorf("note changed: %q", apps[0].History[0].Note)
+	}
+	if !apps[0].UpdatedAt.Equal(time.Date(2026, 2, 3, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("updated_at changed: %v", apps[0].UpdatedAt)
+	}
+}
+
+func TestMigrateToTimelineNoop(t *testing.T) {
+	store, path, cleanup := setupTestStorage(t)
+	defer cleanup()
+	os.WriteFile(path, []byte(legacyLines), 0644)
+	dir := filepath.Dir(path)
+	if _, _, err := store.MigrateToTimeline(filepath.Join(dir, "first.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(path, old, old)
+
+	backup := filepath.Join(dir, "second", "applications.jsonl")
+	n, _, err := store.MigrateToTimeline(backup)
+	if err != nil || n != 0 {
+		t.Fatalf("got %d, %v; want 0, nil", n, err)
+	}
+	if _, err := os.Stat(backup); !os.IsNotExist(err) {
+		t.Error("backup should not exist")
+	}
+	info, _ := os.Stat(path)
+	if info.ModTime().After(old.Add(time.Second)) {
+		t.Error("file was rewritten")
+	}
+}
+
+func TestMigrateToTimelineBackupFailureLeavesFile(t *testing.T) {
+	store, path, cleanup := setupTestStorage(t)
+	defer cleanup()
+	os.WriteFile(path, []byte(legacyLines), 0644)
+	blocker := filepath.Join(filepath.Dir(path), "blocker")
+	os.WriteFile(blocker, []byte("x"), 0644)
+
+	if _, _, err := store.MigrateToTimeline(filepath.Join(blocker, "applications.jsonl")); err == nil {
+		t.Fatal("expected an error")
+	}
+	got, _ := os.ReadFile(path)
+	if string(got) != legacyLines {
+		t.Error("applications.jsonl was modified")
+	}
+}
+
+func TestMigrateToTimelineKeepsExistingBackup(t *testing.T) {
+	store, path, cleanup := setupTestStorage(t)
+	defer cleanup()
+	os.WriteFile(path, []byte(legacyLines), 0644)
+	backup := filepath.Join(filepath.Dir(path), "bk", "applications.jsonl")
+	os.MkdirAll(filepath.Dir(backup), 0755)
+	os.WriteFile(backup, []byte("older backup"), 0644)
+
+	n, used, err := store.MigrateToTimeline(backup)
+	if err != nil || n != 2 {
+		t.Fatalf("got %d, %v; want 2, nil", n, err)
+	}
+	if used == backup {
+		t.Fatal("existing backup was reused")
+	}
+	if got, _ := os.ReadFile(backup); string(got) != "older backup" {
+		t.Errorf("existing backup changed: %q", got)
+	}
+	if got, _ := os.ReadFile(used); string(got) != legacyLines {
+		t.Errorf("new backup differs from original")
+	}
+}
+
+func TestMigrateToTimelineRefusesInvalidStatus(t *testing.T) {
+	store, path, cleanup := setupTestStorage(t)
+	defer cleanup()
+	content := legacyLines + `{"id":"app-aaaa0004","company":"Globex","role":"Dev","status":"phone-screen","date_applied":"2026-01-06","created_at":"2026-01-06T09:00:00Z","updated_at":"2026-01-07T09:00:00Z"}` + "\n"
+	os.WriteFile(path, []byte(content), 0644)
+	backup := filepath.Join(filepath.Dir(path), "bk", "applications.jsonl")
+
+	_, _, err := store.MigrateToTimeline(backup)
+	want := `applications.jsonl: app-aaaa0004: unknown status "phone-screen". Fix that line by hand, then run 'bragger upgrade' again; nothing was changed.`
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if got, _ := os.ReadFile(path); string(got) != content {
+		t.Error("applications.jsonl was modified")
+	}
+	if _, err := os.Stat(filepath.Dir(backup)); !os.IsNotExist(err) {
+		t.Error("backup should not exist")
 	}
 }

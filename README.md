@@ -84,8 +84,21 @@ bragger list
 # Show details
 bragger show app-a1b2c3d4
 
+# Machine-readable output (used by AI agents)
+bragger list --json
+bragger show app-a1b2c3d4 --json
+bragger stats --json
+
 # Update status
 bragger update app-a1b2c3d4 --status "interviewing" --notes "Phone screen scheduled"
+
+# Statuses: applied, interviewing, rejected, offer, withdrawn, no-response.
+# An applied application with no change for 30 days is closed as no-response
+# (shown in its timeline as auto). A late reply is just:
+bragger update app-a1b2c3d4 --status interviewing
+
+# Add a note to the timeline
+bragger note app-a1b2c3d4 "Sent thank-you email"
 ```
 
 ### 5. Generate Resumes (with AI)
@@ -120,11 +133,13 @@ The PDF will be created and Finder will open with the file selected for easy upl
 |---------|-------------|
 | `bragger init` | Initialize a new workspace |
 | `bragger add` | Add a new application |
-| `bragger list` | List all applications |
-| `bragger show <id>` | Show application details |
+| `bragger list [--json]` | List all applications |
+| `bragger show <id> [--json]` | Show application details |
+| `bragger stats [--json]` | Show application statistics |
 | `bragger update <id>` | Update an application |
+| `bragger note <id> "text"` | Add a note to the timeline |
 | `bragger remove <id>` | Remove an application |
-| `bragger kb show` | Show knowledge base entries |
+| `bragger kb show [--json]` | Show knowledge base entries |
 | `bragger kb context` | Export KB in markdown (for AI) |
 | `bragger kb add` | Add a KB entry |
 | `bragger kb update <id>` | Update a KB entry |
@@ -167,6 +182,12 @@ Bragger includes Claude/OpenCode skills that enforce factual consistency:
 4. **KB enrichment**: New information is added for future applications
 
 See `.claude/skills/` for detailed skill documentation.
+
+## Upgrading
+
+After installing a new bragger, run `bragger upgrade` once in each workspace. Other commands stop until you do. The upgrade refreshes the agent skills and AGENTS.md, and moves notes and statuses into each application's timeline; `applications.jsonl` is backed up to `.bragger/backup/<old version>/` first.
+
+Use the same bragger version on every machine that opens a workspace: v0.4.0 and older drop the timeline when they save.
 
 ## Development
 

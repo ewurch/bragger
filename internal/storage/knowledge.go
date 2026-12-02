@@ -1,8 +1,6 @@
 package storage
 
 import (
-	"bufio"
-	"encoding/json"
 	"os"
 	"time"
 
@@ -23,48 +21,11 @@ func NewKBStorage(filePath string) *KBStorage {
 }
 
 func (s *KBStorage) Load() ([]*models.KBEntry, error) {
-	file, err := os.Open(s.filePath)
-	if os.IsNotExist(err) {
-		return []*models.KBEntry{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
-	var entries []*models.KBEntry
-	scanner := bufio.NewScanner(file)
-
-	// Increase buffer size for large entries
-	buf := make([]byte, 0, 1024*1024)
-	scanner.Buffer(buf, 10*1024*1024)
-
-	for scanner.Scan() {
-		var entry models.KBEntry
-		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
-			continue // Skip malformed lines
-		}
-		entries = append(entries, &entry)
-	}
-	return entries, scanner.Err()
+	return readJSONL[models.KBEntry](s.filePath, nil)
 }
 
 func (s *KBStorage) Save(entries []*models.KBEntry) error {
-	file, err := os.Create(s.filePath)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	for _, entry := range entries {
-		data, err := json.Marshal(entry)
-		if err != nil {
-			return err
-		}
-		file.Write(data)
-		file.WriteString("\n")
-	}
-	return nil
+	return writeJSONL(s.filePath, entries)
 }
 
 func (s *KBStorage) Add(entry *models.KBEntry) error {

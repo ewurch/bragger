@@ -5,7 +5,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/ewurch/bragger/internal/storage"
 	"github.com/ewurch/bragger/templates"
 )
 
@@ -198,7 +200,21 @@ func cmdUpgrade() {
 	// Read current version
 	currentVersion := "unknown"
 	if versionBytes, err := os.ReadFile(versionFile); err == nil {
-		currentVersion = string(versionBytes)
+		currentVersion = strings.TrimSpace(string(versionBytes))
+	}
+
+	if workspaceIsNewer(currentVersion) {
+		exitWorkspaceNewer(currentVersion)
+	}
+
+	backupDir := filepath.Join(bragDir, "backup", currentVersion)
+	migrated, backupPath, err := storage.New("").MigrateToTimeline(filepath.Join(backupDir, "applications.jsonl"))
+	if err != nil {
+		fmt.Printf("Error migrating applications.jsonl (left unchanged): %v\n", err)
+		os.Exit(1)
+	}
+	if migrated > 0 {
+		fmt.Printf("Moved notes and statuses into the timeline for %d application(s). Backup: %s\n", migrated, backupPath)
 	}
 
 	if currentVersion == templates.Version {
@@ -209,7 +225,6 @@ func cmdUpgrade() {
 	fmt.Printf("Upgrading workspace from v%s to v%s\n\n", currentVersion, templates.Version)
 
 	// Create backup directory
-	backupDir := filepath.Join(bragDir, "backup", currentVersion)
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
 		fmt.Printf("Error creating backup directory: %v\n", err)
 		os.Exit(1)
@@ -268,7 +283,10 @@ func cmdUpgrade() {
 	}
 
 	// Update version file
-	os.WriteFile(versionFile, []byte(templates.Version), 0644)
+	if err := os.WriteFile(versionFile, []byte(templates.Version), 0644); err != nil {
+		fmt.Fprintf(os.Stderr, "Error writing .bragger/version: %v\n", err)
+		os.Exit(1)
+	}
 
 	// Print results
 	fmt.Printf("Backed up to: %s\n\n", backupDir)

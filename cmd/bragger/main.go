@@ -2,11 +2,13 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -35,14 +37,14 @@ func registerAppFlags(fs *flag.FlagSet) *appFlags {
 	f := &appFlags{}
 	fs.StringVar(&f.company, "company", "", "Company name")
 	fs.StringVar(&f.role, "role", "", "Job title")
-	fs.StringVar(&f.status, "status", "", "Application status (applied/interviewing/rejected/offer)")
+	fs.StringVar(&f.status, "status", "", "Application status ("+statusList("/")+")")
 	fs.StringVar(&f.date, "date", "", "Date applied (YYYY-MM-DD format)")
 	fs.StringVar(&f.jdURL, "jd-url", "", "Job description URL")
 	fs.StringVar(&f.jdContent, "jd-content", "", "Job description text (inline)")
 	fs.StringVar(&f.jdFile, "jd-file", "", "Path to file containing job description")
 	fs.StringVar(&f.companyURL, "company-url", "", "Company website")
 	fs.StringVar(&f.resumePath, "resume-path", "", "Path to resume file")
-	fs.StringVar(&f.notes, "notes", "", "Notes about application")
+	fs.StringVar(&f.notes, "notes", "", "Add a note (appends to the timeline)")
 	return f
 }
 
@@ -64,7 +66,7 @@ func (f *appFlags) validate() string {
 	if f.status != "" {
 		status := models.Status(f.status)
 		if !status.IsValid() {
-			return "Error: --status must be one of: applied, interviewing, rejected, offer"
+			return "Error: --status must be one of: " + statusList(", ")
 		}
 	}
 
@@ -90,8 +92,11 @@ func (f *appFlags) loadJDContent() (string, error) {
 	return f.jdContent, nil
 }
 
-// applyToApplication applies non-empty flag values to an application
-func (f *appFlags) applyToApplication(app *models.Application) error {
+// applyToApplication applies non-empty flag values to an application.
+// --status and --notes are recorded in the timeline at now; --date only
+// changes DateApplied. jdContent comes from loadJDContent, which callers run
+// before saving anything so a bad --jd-file changes nothing.
+func (f *appFlags) applyToApplication(app *models.Application, now time.Time, jdContent string) {
 	if f.company != "" {
 		app.Company = f.company
 	}
@@ -99,7 +104,7 @@ func (f *appFlags) applyToApplication(app *models.Application) error {
 		app.Role = f.role
 	}
 	if f.status != "" {
-		app.Status = models.Status(f.status)
+		app.SetStatus(models.Status(f.status), now, false)
 	}
 	if f.date != "" {
 		app.DateApplied = f.date
@@ -114,19 +119,11 @@ func (f *appFlags) applyToApplication(app *models.Application) error {
 		app.ResumePath = f.resumePath
 	}
 	if f.notes != "" {
-		app.Notes = f.notes
-	}
-
-	// Handle JD content (from file or inline)
-	jdContent, err := f.loadJDContent()
-	if err != nil {
-		return fmt.Errorf("Error reading JD file: %v", err)
+		app.AddNote(f.notes, now)
 	}
 	if jdContent != "" {
 		app.JDContent = jdContent
 	}
-
-	return nil
 }
 
 func main() {
@@ -135,10 +132,21 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Check for outdated workspace (skip for init/upgrade/help/version)
 	cmd := os.Args[1]
-	if cmd != "init" && cmd != "upgrade" && cmd != "help" && cmd != "version" {
-		checkAndWarnOutdatedWorkspace()
+	switch cmd {
+	case "add", "list", "show", "update", "remove", "stats", "note", "kb":
+		requireCurrentWorkspace()
+	}
+	switch cmd {
+	case "add", "list", "show", "update", "remove", "stats", "note":
+		skipID := ""
+		if (cmd == "update" || cmd == "note" || cmd == "remove") && len(os.Args) > 2 && !strings.HasPrefix(os.Args[2], "-") {
+			skipID = os.Args[2]
+		}
+		if err := runAutoClose(storage.New(""), time.Now(), skipID); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
 	store := storage.New("")
@@ -151,7 +159,7 @@ func main() {
 	case "add":
 		cmdAdd(store, os.Args[2:])
 	case "list":
-		cmdList(store)
+		cmdList(store, os.Args[2:])
 	case "update":
 		if len(os.Args) < 3 {
 			fmt.Println("Usage: bragger update <id> [flags]")
@@ -164,14 +172,12 @@ func main() {
 			os.Exit(1)
 		}
 		cmdRemove(store, os.Args[2])
+	case "note":
+		cmdNote(store, os.Args[2:])
 	case "show":
-		if len(os.Args) < 3 {
-			fmt.Println("Usage: bragger show <id>")
-			os.Exit(1)
-		}
-		cmdShow(store, os.Args[2])
+		cmdShow(store, os.Args[2:])
 	case "stats":
-		cmdStats(store)
+		cmdStats(store, os.Args[2:])
 	case "upgrade":
 		cmdUpgrade()
 	case "version":
@@ -191,6 +197,15 @@ func main() {
 	}
 }
 
+// statusList joins every valid status with sep, for messages and prompts.
+func statusList(sep string) string {
+	names := make([]string, len(models.AllStatuses))
+	for i, s := range models.AllStatuses {
+		names[i] = string(s)
+	}
+	return strings.Join(names, sep)
+}
+
 func printUsage() {
 	fmt.Println(`Bragger - Job application tracker and AI-powered resume generator
 
@@ -200,11 +215,12 @@ Usage:
 Commands:
   init             Initialize a Bragger workspace in the current directory
   add              Add a new application
-  list             List all applications
-  show <id>        Show details of an application
+  list             List all applications (--json for machine-readable output)
+  show <id>        Show details of an application (--json for machine-readable output)
   update <id>      Update an application
+  note <id> <text> Add a note to an application's timeline
   remove <id>      Remove an application
-  stats            Show application statistics
+  stats            Show application statistics (--json for machine-readable output)
   kb <subcommand>  Manage candidate knowledge base (run 'bragger kb' for details)
   upgrade          Upgrade workspace to latest version
   version          Show CLI and workspace version
@@ -213,14 +229,14 @@ Commands:
 Flags for add command (optional - without flags, runs interactively):
   --company        Company name (required with flags)
   --role           Job title (required with flags)
-  --status         Status: applied, interviewing, rejected, offer (default: applied)
+  --status         Status: applied, interviewing, rejected, offer, withdrawn, no-response (default: applied)
   --date           Date applied in YYYY-MM-DD format (default: today)
   --jd-url         Job description URL
   --jd-content     Job description text (inline)
   --jd-file        Path to file containing job description
   --company-url    Company website
   --resume-path    Path to resume file
-  --notes          Notes about application
+  --notes          Add a note (appends to the timeline)
 
 Flags for update command (optional - without flags, runs interactively):
   All flags from add command are supported. Only provided flags will be updated.
@@ -233,12 +249,16 @@ Examples:
   bragger add --company "Acme" --role "Engineer" --jd-file ./jd.txt
   bragger add --company "Old" --role "Dev" --date "2025-01-15" --status "interviewing"
   bragger list
+  bragger list --json                                    # JSON array on stdout
   bragger show app-a1b2c3d4
+  bragger show app-a1b2c3d4 --json
+  bragger stats --json
   bragger update app-a1b2c3d4                            # Interactive mode
   bragger update app-a1b2c3d4 --status "interviewing"    # Flag mode (quick)
   bragger update app-a1b2c3d4 --status "offer" --notes "Accepted!"
   bragger remove app-a1b2c3d4
   bragger kb show                                        # Show knowledge base
+  bragger kb show --json                                 # Knowledge base as JSON
   bragger kb add --type profile --category contact --data '{"name":"John"}'`)
 }
 
@@ -262,11 +282,14 @@ func cmdAdd(store *storage.Storage, args []string) {
 			os.Exit(1)
 		}
 
-		app = models.NewApplication(flags.company, flags.role)
-		if err := flags.applyToApplication(app); err != nil {
-			fmt.Println(err)
+		jdContent, err := flags.loadJDContent()
+		if err != nil {
+			fmt.Printf("Error reading JD file: %v\n", err)
 			os.Exit(1)
 		}
+
+		app = models.NewApplication(flags.company, flags.role)
+		flags.applyToApplication(app, time.Now(), jdContent)
 	} else {
 		// Interactive mode (original behavior)
 		reader := bufio.NewReader(os.Stdin)
@@ -314,7 +337,9 @@ func cmdAdd(store *storage.Storage, args []string) {
 
 		fmt.Print("Notes (optional): ")
 		notes, _ := reader.ReadString('\n')
-		app.Notes = strings.TrimSpace(notes)
+		if notes = strings.TrimSpace(notes); notes != "" {
+			app.AddNote(notes, time.Now())
+		}
 	}
 
 	if err := store.Add(app); err != nil {
@@ -330,11 +355,27 @@ func cmdAdd(store *storage.Storage, args []string) {
 	fmt.Printf("Date Applied: %s\n", app.DateApplied)
 }
 
-func cmdList(store *storage.Storage) {
+func cmdList(store *storage.Storage, args []string) {
+	fs := flag.NewFlagSet("list", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "Print applications as JSON")
+	fs.Parse(args)
+
 	apps, err := store.Load()
 	if err != nil {
-		fmt.Printf("Error loading applications: %v\n", err)
+		if *asJSON {
+			fmt.Fprintf(os.Stderr, "Error loading applications: %v\n", err)
+		} else {
+			fmt.Printf("Error loading applications: %v\n", err)
+		}
 		os.Exit(1)
+	}
+
+	if *asJSON {
+		if apps == nil {
+			apps = []*models.Application{}
+		}
+		exitOnJSONError(printJSON(apps))
+		return
 	}
 
 	if len(apps) == 0 {
@@ -342,16 +383,21 @@ func cmdList(store *storage.Storage) {
 		return
 	}
 
+	now := time.Now()
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "ID\tCOMPANY\tROLE\tSTATUS\tDATE APPLIED")
 	fmt.Fprintln(w, "--\t-------\t----\t------\t------------")
 
 	for _, app := range apps {
+		status := string(app.Status)
+		if q := app.QuietDays(now); q > 0 {
+			status = fmt.Sprintf("%s (quiet %dd)", status, q)
+		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
 			app.ID,
 			truncate(app.Company, 20),
 			truncate(app.Role, 25),
-			app.Status,
+			status,
 			app.DateApplied,
 		)
 	}
@@ -360,11 +406,37 @@ func cmdList(store *storage.Storage) {
 	fmt.Printf("\nTotal: %d applications\n", len(apps))
 }
 
-func cmdShow(store *storage.Storage, id string) {
+func cmdShow(store *storage.Storage, args []string) {
+	fs := flag.NewFlagSet("show", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "Print the application as JSON")
+	id, err := parseIDArgs(fs, args)
+	if err != nil {
+		usage := "Usage: bragger show <id> [--json]"
+		if *asJSON {
+			fmt.Fprintln(os.Stderr, usage)
+		} else {
+			fmt.Println(usage)
+		}
+		os.Exit(1)
+	}
+
 	app, err := store.Get(id)
 	if err != nil {
-		fmt.Printf("Application not found: %s\n", id)
+		msg := err.Error()
+		if errors.Is(err, os.ErrNotExist) {
+			msg = fmt.Sprintf("Application not found: %s", id)
+		}
+		if *asJSON {
+			fmt.Fprintln(os.Stderr, msg)
+		} else {
+			fmt.Println(msg)
+		}
 		os.Exit(1)
+	}
+
+	if *asJSON {
+		exitOnJSONError(printJSON(app))
+		return
 	}
 
 	fmt.Printf("ID:           %s\n", app.ID)
@@ -382,22 +454,62 @@ func cmdShow(store *storage.Storage, id string) {
 	if app.ResumePath != "" {
 		fmt.Printf("Resume Path:  %s\n", app.ResumePath)
 	}
-	if app.Notes != "" {
-		fmt.Printf("Notes:        %s\n", app.Notes)
-	}
-
 	fmt.Printf("Created:      %s\n", app.CreatedAt.Format(time.RFC3339))
 	fmt.Printf("Updated:      %s\n", app.UpdatedAt.Format(time.RFC3339))
+
+	fmt.Printf("\nTimeline:\n")
+	fmt.Printf("  %s  %s\n", app.DateApplied, models.StatusApplied)
+	for _, e := range app.History {
+		date := e.At.Format("2006-01-02")
+		switch {
+		case e.Note != "":
+			prefix := fmt.Sprintf("  %s  note: ", date)
+			fmt.Printf("%s%s\n", prefix, strings.ReplaceAll(e.Note, "\n", "\n"+strings.Repeat(" ", len(prefix))))
+		case e.Auto:
+			fmt.Printf("  %s  %s (auto: no change in 30 days)\n", date, e.Status)
+		default:
+			fmt.Printf("  %s  %s\n", date, e.Status)
+		}
+	}
 
 	if app.JDContent != "" {
 		fmt.Printf("\n--- Job Description ---\n%s\n", app.JDContent)
 	}
 }
 
+func cmdNote(store *storage.Storage, args []string) {
+	text := ""
+	if len(args) > 0 {
+		text = strings.TrimSpace(strings.Join(args[1:], " "))
+	}
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") || text == "" {
+		fmt.Println("Usage: bragger note <id> <text...>")
+		os.Exit(1)
+	}
+	id := args[0]
+
+	err := store.Update(id, func(a *models.Application) {
+		a.AddNote(text, time.Now())
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		fmt.Printf("Application not found: %s\n", id)
+		os.Exit(1)
+	}
+	if err != nil {
+		fmt.Printf("Error adding note: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Note added to %s.\n", id)
+}
+
 func cmdUpdate(store *storage.Storage, id string, args []string) {
 	app, err := store.Get(id)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		fmt.Printf("Application not found: %s\n", id)
+		os.Exit(1)
+	}
+	if err != nil {
+		fmt.Println(err)
 		os.Exit(1)
 	}
 
@@ -412,22 +524,15 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 			os.Exit(1)
 		}
 
-		if err := flags.applyToApplication(app); err != nil {
-			fmt.Println(err)
+		jdContent, err := flags.loadJDContent()
+		if err != nil {
+			fmt.Printf("Error reading JD file: %v\n", err)
 			os.Exit(1)
 		}
 
-		// Save the updated application
 		err = store.Update(id, func(a *models.Application) {
-			a.Company = app.Company
-			a.Role = app.Role
-			a.Status = app.Status
-			a.DateApplied = app.DateApplied
-			a.JDURL = app.JDURL
-			a.JDContent = app.JDContent
-			a.CompanyURL = app.CompanyURL
-			a.ResumePath = app.ResumePath
-			a.Notes = app.Notes
+			flags.applyToApplication(a, time.Now(), jdContent)
+			app = a
 		})
 		if err != nil {
 			fmt.Printf("Error updating application: %v\n", err)
@@ -445,19 +550,19 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 		reader := bufio.NewReader(os.Stdin)
 
 		fmt.Printf("Current status: %s\n", app.Status)
-		fmt.Print("New status (applied/interviewing/rejected/offer) [enter to skip]: ")
+		fmt.Printf("New status (%s) [enter to skip]: ", statusList("/"))
 		status, _ := reader.ReadString('\n')
 		status = strings.TrimSpace(status)
 
 		if status != "" {
 			newStatus := models.Status(status)
 			if !newStatus.IsValid() {
-				fmt.Println("Invalid status. Must be: applied, interviewing, rejected, or offer")
+				fmt.Printf("Invalid status. Must be one of: %s\n", statusList(", "))
 				os.Exit(1)
 			}
 
 			err = store.Update(id, func(a *models.Application) {
-				a.Status = newStatus
+				a.SetStatus(newStatus, time.Now(), false)
 			})
 			if err != nil {
 				fmt.Printf("Error updating application: %v\n", err)
@@ -467,20 +572,19 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 			fmt.Printf("Status updated to: %s\n", newStatus)
 		}
 
-		fmt.Printf("Current notes: %s\n", app.Notes)
-		fmt.Print("New notes [enter to skip]: ")
-		notes, _ := reader.ReadString('\n')
-		notes = strings.TrimSpace(notes)
+		fmt.Print("Add a note [enter to skip]: ")
+		note, _ := reader.ReadString('\n')
+		note = strings.TrimSpace(note)
 
-		if notes != "" {
+		if note != "" {
 			err = store.Update(id, func(a *models.Application) {
-				a.Notes = notes
+				a.AddNote(note, time.Now())
 			})
 			if err != nil {
-				fmt.Printf("Error updating notes: %v\n", err)
+				fmt.Printf("Error adding note: %v\n", err)
 				os.Exit(1)
 			}
-			fmt.Println("Notes updated.")
+			fmt.Println("Note added.")
 		}
 
 		fmt.Println("Update complete.")
@@ -489,8 +593,12 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 
 func cmdRemove(store *storage.Storage, id string) {
 	app, err := store.Get(id)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		fmt.Printf("Application not found: %s\n", id)
+		os.Exit(1)
+	}
+	if err != nil {
+		fmt.Println(err)
 		os.Exit(1)
 	}
 
@@ -539,63 +647,115 @@ func cmdVersion() {
 	workspaceVersion := strings.TrimSpace(string(versionBytes))
 	if workspaceVersion == templates.Version {
 		fmt.Printf("Workspace version: v%s (up to date)\n", workspaceVersion)
+	} else if workspaceIsNewer(workspaceVersion) {
+		fmt.Printf("Workspace version: v%s\n%s\n", workspaceVersion, workspaceNewerMessage(workspaceVersion))
 	} else {
 		fmt.Printf("Workspace version: v%s (outdated, run 'bragger upgrade')\n", workspaceVersion)
 	}
 }
 
+// appStats summarises applications for the stats command.
+type appStats struct {
+	Total         int            `json:"total"`
+	ByStatus      map[string]int `json:"by_status"`
+	ByMonth       map[string]int `json:"by_month"`
+	ResponseRate  float64        `json:"response_rate"`
+	InterviewRate float64        `json:"interview_rate"`
+	OfferRate     float64        `json:"offer_rate"`
+}
+
+// computeStats counts applications by status and by month (the last 6 months
+// that have applications) and derives the response, interview and offer rates
+// as percentages.
+func computeStats(apps []*models.Application) appStats {
+	st := appStats{
+		Total:    len(apps),
+		ByStatus: map[string]int{},
+		ByMonth:  map[string]int{},
+	}
+	for _, s := range models.AllStatuses {
+		st.ByStatus[string(s)] = 0
+	}
+
+	monthCounts := make(map[string]int)
+	for _, app := range apps {
+		st.ByStatus[string(app.Status)]++
+		if len(app.DateApplied) >= 7 {
+			monthCounts[app.DateApplied[:7]]++ // YYYY-MM
+		}
+	}
+
+	months := sortedMonthsDesc(monthCounts)
+	if len(months) > 6 {
+		months = months[:6]
+	}
+	for _, m := range months {
+		st.ByMonth[m] = monthCounts[m]
+	}
+
+	if st.Total > 0 {
+		total := float64(st.Total)
+		st.ResponseRate = float64(st.responded()) / total * 100
+		st.InterviewRate = float64(st.interviewed()) / total * 100
+		st.OfferRate = float64(st.ByStatus[string(models.StatusOffer)]) / total * 100
+	}
+	return st
+}
+
+func (s appStats) responded() int {
+	return s.ByStatus[string(models.StatusInterviewing)] + s.ByStatus[string(models.StatusRejected)] + s.ByStatus[string(models.StatusOffer)]
+}
+
+func (s appStats) interviewed() int {
+	return s.ByStatus[string(models.StatusInterviewing)] + s.ByStatus[string(models.StatusOffer)]
+}
+
+// sortedMonthsDesc returns the keys of counts, newest first.
+func sortedMonthsDesc(counts map[string]int) []string {
+	months := make([]string, 0, len(counts))
+	for month := range counts {
+		months = append(months, month)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(months)))
+	return months
+}
+
 // cmdStats displays application statistics
-func cmdStats(store *storage.Storage) {
+func cmdStats(store *storage.Storage, args []string) {
+	fs := flag.NewFlagSet("stats", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "Print statistics as JSON")
+	fs.Parse(args)
+
 	apps, err := store.Load()
 	if err != nil {
-		fmt.Printf("Error loading applications: %v\n", err)
+		if *asJSON {
+			fmt.Fprintf(os.Stderr, "Error loading applications: %v\n", err)
+		} else {
+			fmt.Printf("Error loading applications: %v\n", err)
+		}
 		os.Exit(1)
 	}
 
+	st := computeStats(apps)
+
+	if *asJSON {
+		exitOnJSONError(printJSON(st))
+		return
+	}
+
 	// Empty state
-	if len(apps) == 0 {
+	if st.Total == 0 {
 		fmt.Println("No applications yet.")
 		fmt.Println("Run 'bragger add' to track your first application.")
 		return
 	}
 
-	// Count by status
-	statusCounts := map[models.Status]int{
-		models.StatusApplied:      0,
-		models.StatusInterviewing: 0,
-		models.StatusRejected:     0,
-		models.StatusOffer:        0,
-	}
-	for _, app := range apps {
-		statusCounts[app.Status]++
-	}
-
-	// Count by month
-	monthCounts := make(map[string]int)
-	for _, app := range apps {
-		if len(app.DateApplied) >= 7 {
-			month := app.DateApplied[:7] // YYYY-MM
-			monthCounts[month]++
-		}
-	}
-
-	// Sort months descending (newest first)
-	months := make([]string, 0, len(monthCounts))
-	for month := range monthCounts {
-		months = append(months, month)
-	}
-	sort.Sort(sort.Reverse(sort.StringSlice(months)))
-
-	// Limit to last 6 months
-	if len(months) > 6 {
-		months = months[:6]
-	}
-
-	total := len(apps)
+	total := st.Total
+	months := sortedMonthsDesc(st.ByMonth)
 
 	// Find max count for bar scaling
 	maxCount := 0
-	for _, count := range statusCounts {
+	for _, count := range st.ByStatus {
 		if count > maxCount {
 			maxCount = count
 		}
@@ -608,15 +768,8 @@ func cmdStats(store *storage.Storage) {
 
 	// Print status breakdown
 	fmt.Println("By Status:")
-	statuses := []models.Status{
-		models.StatusApplied,
-		models.StatusInterviewing,
-		models.StatusRejected,
-		models.StatusOffer,
-	}
-
-	for _, status := range statuses {
-		count := statusCounts[status]
+	for _, status := range models.AllStatuses {
+		count := st.ByStatus[string(status)]
 		pct := float64(count) / float64(total) * 100
 		bar := renderBar(count, maxCount, 20)
 		fmt.Printf("  %-14s %3d  %-20s  %5.1f%%\n", string(status)+":", count, bar, pct)
@@ -630,7 +783,7 @@ func cmdStats(store *storage.Storage) {
 	if len(months) > 0 {
 		fmt.Println("By Month (last 6 months):")
 		for _, month := range months {
-			count := monthCounts[month]
+			count := st.ByMonth[month]
 			label := "applications"
 			if count == 1 {
 				label = "application"
@@ -640,18 +793,17 @@ func cmdStats(store *storage.Storage) {
 		fmt.Println()
 	}
 
-	// Calculate metrics
-	responded := statusCounts[models.StatusInterviewing] + statusCounts[models.StatusRejected] + statusCounts[models.StatusOffer]
-	interviewed := statusCounts[models.StatusInterviewing] + statusCounts[models.StatusOffer]
-	offers := statusCounts[models.StatusOffer]
+	fmt.Printf("Response Rate: %.0f%% (%d of %d received a response)\n", st.ResponseRate, st.responded(), total)
+	fmt.Printf("Interview Rate: %.0f%% (%d of %d reached interview stage or beyond)\n", st.InterviewRate, st.interviewed(), total)
+	fmt.Printf("Offer Rate: %.0f%% (%d of %d)\n", st.OfferRate, st.ByStatus[string(models.StatusOffer)], total)
+}
 
-	responseRate := float64(responded) / float64(total) * 100
-	interviewRate := float64(interviewed) / float64(total) * 100
-	offerRate := float64(offers) / float64(total) * 100
-
-	fmt.Printf("Response Rate: %.0f%% (%d of %d received a response)\n", responseRate, responded, total)
-	fmt.Printf("Interview Rate: %.0f%% (%d of %d reached interview stage or beyond)\n", interviewRate, interviewed, total)
-	fmt.Printf("Offer Rate: %.0f%% (%d of %d)\n", offerRate, offers, total)
+// exitOnJSONError reports a JSON encoding failure on stderr and exits.
+func exitOnJSONError(err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error encoding JSON: %v\n", err)
+		os.Exit(1)
+	}
 }
 
 // renderBar creates an ASCII bar chart
@@ -666,29 +818,68 @@ func renderBar(count, maxCount, maxWidth int) string {
 	return strings.Repeat("█", width)
 }
 
-// checkAndWarnOutdatedWorkspace prints a warning to stderr if the workspace
-// has outdated templates. Can be suppressed with BRAGGER_NO_UPGRADE_NOTICE=1.
-func checkAndWarnOutdatedWorkspace() {
-	// Check if warning is suppressed via environment variable
-	if os.Getenv("BRAGGER_NO_UPGRADE_NOTICE") == "1" {
-		return
-	}
-
+// requireCurrentWorkspace stops the command when the workspace was set up by
+// another bragger version. Workspaces without a version file pass.
+func requireCurrentWorkspace() {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return // silently fail
+		return
 	}
-
-	versionFile := filepath.Join(cwd, ".bragger", "version")
-	versionBytes, err := os.ReadFile(versionFile)
+	versionBytes, err := os.ReadFile(filepath.Join(cwd, ".bragger", "version"))
 	if err != nil {
-		return // workspace not initialized or no version file
+		return
 	}
+	ws := strings.TrimSpace(string(versionBytes))
+	if ws == templates.Version {
+		return
+	}
+	if workspaceIsNewer(ws) {
+		exitWorkspaceNewer(ws)
+	}
+	fmt.Fprintf(os.Stderr,
+		"This workspace was set up by bragger v%s; this is v%s. Run 'bragger upgrade' first: it updates the agent skills and AGENTS.md and moves notes into each application's timeline (applications.jsonl is backed up first).\n",
+		ws, templates.Version)
+	os.Exit(1)
+}
 
-	currentVersion := strings.TrimSpace(string(versionBytes))
-	if currentVersion != templates.Version {
-		fmt.Fprintf(os.Stderr,
-			"Note: Workspace templates are outdated (v%s -> v%s). Run 'bragger upgrade' to update.\n\n",
-			currentVersion, templates.Version)
+func workspaceNewerMessage(ws string) string {
+	return fmt.Sprintf("This workspace was set up by bragger v%s, which is newer than this bragger (v%s). Install bragger v%s or newer.",
+		ws, templates.Version, ws)
+}
+
+func exitWorkspaceNewer(ws string) {
+	fmt.Fprintln(os.Stderr, workspaceNewerMessage(ws))
+	os.Exit(1)
+}
+
+// workspaceIsNewer reports whether ws is a higher major.minor.patch than this
+// binary. An unparsable version counts as older.
+func workspaceIsNewer(ws string) bool {
+	w, ok := parseVersion(ws)
+	if !ok {
+		return false
 	}
+	b, _ := parseVersion(templates.Version)
+	for i := range w {
+		if w[i] != b[i] {
+			return w[i] > b[i]
+		}
+	}
+	return false
+}
+
+func parseVersion(v string) ([3]int, bool) {
+	var out [3]int
+	parts := strings.Split(strings.TrimPrefix(v, "v"), ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
 }

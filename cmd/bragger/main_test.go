@@ -1,11 +1,17 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ewurch/bragger/internal/models"
+	"github.com/ewurch/bragger/templates"
+	"time"
 )
 
 var binaryPath string
@@ -1040,4 +1046,655 @@ func TestKBRemove(t *testing.T) {
 			t.Errorf("expected not found error, got: %s", output)
 		}
 	})
+}
+
+func TestCLIRefusesMalformedLine(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	var firstID string
+	for _, company := range []string{"AlphaCorp", "BetaCorp"} {
+		out, err := runApp(t, workDir, "add", "--company", company, "--role", "Engineer")
+		if err != nil {
+			t.Fatalf("add failed: %v\n%s", err, out)
+		}
+		if firstID == "" {
+			firstID = extractAppID(out)
+		}
+	}
+
+	path := filepath.Join(workDir, "applications.jsonl")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"id":"app-hand0001","company":"Hand","role":"Z","status":"applied",}` + "\n")
+	f.Close()
+	before, _ := os.ReadFile(path)
+
+	for _, args := range [][]string{
+		{"list"},
+		{"show", firstID},
+		{"update", firstID, "--status", "interviewing"},
+	} {
+		out, err := runApp(t, workDir, args...)
+		if err == nil {
+			t.Errorf("%v: expected non-zero exit", args)
+		}
+		if !strings.Contains(out, "line 3") {
+			t.Errorf("%v: expected 'line 3' in output, got: %s", args, out)
+		}
+		if strings.Contains(out, "not found") {
+			t.Errorf("%v: should not say not found: %s", args, out)
+		}
+	}
+
+	after, _ := os.ReadFile(path)
+	if !bytes.Equal(before, after) {
+		t.Errorf("file changed:\n%s\n->\n%s", before, after)
+	}
+}
+
+// runAppSplit runs the binary and returns stdout and stderr separately.
+func runAppSplit(t *testing.T, workDir string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+
+	cmd := exec.Command(binaryPath, args...)
+	cmd.Dir = workDir
+	var out, errOut bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
+	err = cmd.Run()
+	return out.String(), errOut.String(), err
+}
+
+func mustJSON(t *testing.T, stdout string, v any) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(stdout), v); err != nil {
+		t.Fatalf("stdout is not valid JSON: %v\n%s", err, stdout)
+	}
+}
+
+func TestCLIJSONEmpty(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	stdout, _, err := runAppSplit(t, workDir, "list", "--json")
+	if err != nil {
+		t.Fatalf("list --json failed: %v", err)
+	}
+	if stdout != "[]\n" {
+		t.Errorf("list --json stdout = %q, want %q", stdout, "[]\n")
+	}
+
+	stdout, _, err = runAppSplit(t, workDir, "stats", "--json")
+	if err != nil {
+		t.Fatalf("stats --json failed: %v", err)
+	}
+	var st map[string]any
+	mustJSON(t, stdout, &st)
+	if st["total"] != float64(0) || st["response_rate"] != float64(0) {
+		t.Errorf("unexpected empty stats: %v", st)
+	}
+	if m, ok := st["by_month"].(map[string]any); !ok || len(m) != 0 {
+		t.Errorf("by_month should be an empty object, got %v", st["by_month"])
+	}
+}
+
+func TestCLIListJSON(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	var ids []string
+	for _, c := range []string{"Corp1", "Corp2"} {
+		out, _ := runApp(t, workDir, "add", "--company", c, "--role", "Engineer")
+		ids = append(ids, extractAppID(out))
+	}
+
+	stdout, _, err := runAppSplit(t, workDir, "list", "--json")
+	if err != nil {
+		t.Fatalf("list --json failed: %v", err)
+	}
+	var apps []models.Application
+	mustJSON(t, stdout, &apps)
+	if len(apps) != 2 {
+		t.Fatalf("got %d apps, want 2", len(apps))
+	}
+	for i, a := range apps {
+		if a.ID != ids[i] {
+			t.Errorf("app %d id = %q, want %q", i, a.ID, ids[i])
+		}
+	}
+}
+
+func TestCLIShowJSONFlagOrder(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	out, _ := runApp(t, workDir, "add", "--company", "Corp1", "--role", "Engineer")
+	id := extractAppID(out)
+
+	for _, args := range [][]string{{"show", id, "--json"}, {"show", "--json", id}} {
+		stdout, _, err := runAppSplit(t, workDir, args...)
+		if err != nil {
+			t.Fatalf("%v failed: %v", args, err)
+		}
+		var app models.Application
+		mustJSON(t, stdout, &app)
+		if app.ID != id {
+			t.Errorf("%v: id = %q, want %q", args, app.ID, id)
+		}
+	}
+
+	stdout, stderr, err := runAppSplit(t, workDir, "show", "app-missing", "--json")
+	if err == nil || stdout != "" || !strings.Contains(stderr, "not found") {
+		t.Errorf("missing id in json mode: err=%v stdout=%q stderr=%q", err, stdout, stderr)
+	}
+}
+
+func TestCLIShowJSONMissingID(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	stdout, stderr, err := runAppSplit(t, workDir, "show", "--json")
+	if err == nil {
+		t.Error("expected non-zero exit")
+	}
+	if stdout != "" {
+		t.Errorf("stdout should be empty, got %q", stdout)
+	}
+	if !strings.Contains(stderr, "Usage: bragger show") {
+		t.Errorf("stderr should carry the usage, got %q", stderr)
+	}
+}
+
+func TestCLIStatsJSON(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	runApp(t, workDir, "add", "--company", "Corp1", "--role", "Engineer", "--status", "applied")
+	runApp(t, workDir, "add", "--company", "Corp2", "--role", "Engineer", "--status", "interviewing")
+
+	stdout, _, err := runAppSplit(t, workDir, "stats", "--json")
+	if err != nil {
+		t.Fatalf("stats --json failed: %v", err)
+	}
+	var st appStats
+	mustJSON(t, stdout, &st)
+	if st.Total != 2 || st.ByStatus["interviewing"] != 1 || st.ByStatus["offer"] != 0 || st.ResponseRate != 50 {
+		t.Errorf("unexpected stats: %+v", st)
+	}
+}
+
+func TestCLIKBShowJSON(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	runApp(t, workDir, "kb", "add", "--type", "profile", "--category", "contact",
+		"--data", `{"name":"Jane Roe","email":"jane@example.com"}`)
+	runApp(t, workDir, "kb", "add", "--type", "context", "--category", "preference",
+		"--content", "Prefers remote work")
+
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"kb", "show", "--json"}, 2},
+		{[]string{"kb", "show", "profile", "--json"}, 1},
+		{[]string{"kb", "show", "--json", "profile"}, 1},
+	} {
+		stdout, _, err := runAppSplit(t, workDir, tc.args...)
+		if err != nil {
+			t.Fatalf("%v failed: %v", tc.args, err)
+		}
+		var entries []models.KBEntry
+		mustJSON(t, stdout, &entries)
+		if len(entries) != tc.want {
+			t.Errorf("%v: got %d entries, want %d", tc.args, len(entries), tc.want)
+		}
+	}
+}
+
+func addTimelineApp(t *testing.T, workDir string, extra ...string) string {
+	t.Helper()
+	args := append([]string{"add", "--company", "TimelineCorp", "--role", "Engineer"}, extra...)
+	out, err := runApp(t, workDir, args...)
+	if err != nil {
+		t.Fatalf("add failed: %v\n%s", err, out)
+	}
+	return extractAppID(out)
+}
+
+func TestCLINoteAppends(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir)
+
+	if out, err := runApp(t, workDir, "note", id, "First"); err != nil || !strings.Contains(out, "Note added to "+id+".") {
+		t.Fatalf("note failed: %v\n%s", err, out)
+	}
+	if out, err := runApp(t, workDir, "note", id, "Second", "words", "here"); err != nil {
+		t.Fatalf("note failed: %v\n%s", err, out)
+	}
+	if out, err := runApp(t, workDir, "note", id); err == nil {
+		t.Errorf("empty note should fail, got: %s", out)
+	}
+
+	out, err := runApp(t, workDir, "show", id)
+	if err != nil {
+		t.Fatalf("show failed: %v\n%s", err, out)
+	}
+	first := strings.Index(out, "note: First")
+	second := strings.Index(out, "note: Second words here")
+	if !strings.Contains(out, "Timeline:") || first < 0 || second < first {
+		t.Errorf("timeline wrong:\n%s", out)
+	}
+}
+
+func TestCLINotesFlagAppends(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir)
+
+	for _, n := range []string{"A", "B"} {
+		if out, err := runApp(t, workDir, "update", id, "--notes", n); err != nil {
+			t.Fatalf("update failed: %v\n%s", err, out)
+		}
+	}
+	out, _ := runApp(t, workDir, "show", id)
+	if !strings.Contains(out, "note: A") || !strings.Contains(out, "note: B") {
+		t.Errorf("both notes expected:\n%s", out)
+	}
+}
+
+func TestCLIBackfillTimeline(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir, "--date", "2025-01-15", "--status", "interviewing")
+
+	out, _ := runApp(t, workDir, "show", id)
+	applied := strings.Index(out, "2025-01-15  applied")
+	today := strings.Index(out, time.Now().Format("2006-01-02")+"  interviewing")
+	if applied < 0 || today < applied {
+		t.Errorf("timeline wrong:\n%s", out)
+	}
+
+	stdout, _, err := runAppSplit(t, workDir, "show", id, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var app struct {
+		History []map[string]any `json:"history"`
+	}
+	mustJSON(t, stdout, &app)
+	if len(app.History) != 1 {
+		t.Errorf("history len = %d, want 1", len(app.History))
+	}
+}
+
+func TestCLIUpdateDateNoEvent(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir)
+
+	if out, err := runApp(t, workDir, "update", id, "--date", "2025-02-01"); err != nil {
+		t.Fatalf("update failed: %v\n%s", err, out)
+	}
+	stdout, _, _ := runAppSplit(t, workDir, "show", id, "--json")
+	var app struct {
+		DateApplied string           `json:"date_applied"`
+		History     []map[string]any `json:"history"`
+	}
+	mustJSON(t, stdout, &app)
+	if app.DateApplied != "2025-02-01" || len(app.History) != 0 {
+		t.Errorf("got %+v", app)
+	}
+}
+
+func TestCLIUpdateBadJDFileWritesNothing(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir)
+	path := filepath.Join(workDir, "applications.jsonl")
+	before, _ := os.ReadFile(path)
+
+	out, err := runApp(t, workDir, "update", id, "--jd-file", "/nonexistent", "--status", "interviewing")
+	if err == nil {
+		t.Errorf("expected non-zero exit, got: %s", out)
+	}
+	after, _ := os.ReadFile(path)
+	if !bytes.Equal(before, after) {
+		t.Errorf("file changed:\n%s\n->\n%s", before, after)
+	}
+}
+
+const legacyWorkspaceJSONL = `{"id":"app-bbbb0001","company":"Acme","role":"Dev","status":"interviewing","date_applied":"2026-01-02","notes":"Referral\nsaid \"great\" — ok ✓","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-02-03T10:00:00Z"}
+{"id":"app-bbbb0002","company":"Beta","role":"Dev","status":"applied","date_applied":"2026-01-05","created_at":"2026-01-05T09:00:00Z","updated_at":"2026-01-05T09:00:00Z"}
+{"id":"app-bbbb0003","company":"Gamma","role":"Dev","status":"rejected","date_applied":"2026-01-06","created_at":"2026-01-06T09:00:00Z","updated_at":"2026-01-07T09:00:00Z"}
+`
+
+func writeWorkspace(t *testing.T, dir, version, appsJSONL string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, ".bragger"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".bragger", "version"), []byte(version), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "applications.jsonl"), []byte(appsJSONL), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCLIVersionGate(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeWorkspace(t, workDir, "0.4.0", "")
+
+	output, err := runApp(t, workDir, "list")
+	if err == nil || !strings.Contains(output, "Run 'bragger upgrade' first") {
+		t.Errorf("list should be refused, err=%v output=%s", err, output)
+	}
+	for _, cmd := range []string{"version", "help"} {
+		if output, err := runApp(t, workDir, cmd); err != nil {
+			t.Errorf("%s failed: %v\n%s", cmd, err, output)
+		}
+	}
+}
+
+func TestCLIUpgradeMigrates(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeWorkspace(t, workDir, "0.4.0", legacyWorkspaceJSONL)
+
+	output, err := runApp(t, workDir, "upgrade")
+	if err != nil {
+		t.Fatalf("upgrade failed: %v\n%s", err, output)
+	}
+	backup := filepath.Join(workDir, ".bragger", "backup", "0.4.0", "applications.jsonl")
+	if !strings.Contains(output, "2 application(s)") || !strings.Contains(output, backup) {
+		t.Errorf("output should mention count and backup path: %s", output)
+	}
+	if got, _ := os.ReadFile(backup); string(got) != legacyWorkspaceJSONL {
+		t.Errorf("backup differs from original")
+	}
+	if v, _ := os.ReadFile(filepath.Join(workDir, ".bragger", "version")); string(v) != templates.Version {
+		t.Errorf("version = %q", v)
+	}
+
+	stdout, stderr, err := runAppSplit(t, workDir, "show", "app-bbbb0001", "--json")
+	if err != nil {
+		t.Fatalf("show failed: %v\n%s", err, stderr)
+	}
+	var app struct {
+		UpdatedAt string `json:"updated_at"`
+		History   []struct {
+			Status string `json:"status"`
+			Note   string `json:"note"`
+		} `json:"history"`
+	}
+	mustJSON(t, stdout, &app)
+	if app.UpdatedAt != "2026-02-03T10:00:00Z" {
+		t.Errorf("updated_at = %q", app.UpdatedAt)
+	}
+	if len(app.History) != 2 || app.History[0].Note != "Referral\nsaid \"great\" — ok ✓" || app.History[1].Status != "interviewing" {
+		t.Errorf("history = %+v", app.History)
+	}
+	if output, err := runApp(t, workDir, "list"); err != nil {
+		t.Errorf("list failed: %v\n%s", err, output)
+	}
+}
+
+func TestCLIUpgradeMigratesWhenVersionCurrent(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeWorkspace(t, workDir, templates.Version, legacyWorkspaceJSONL)
+
+	output, err := runApp(t, workDir, "upgrade")
+	if err != nil {
+		t.Fatalf("upgrade failed: %v\n%s", err, output)
+	}
+	if !strings.Contains(output, "2 application(s)") || !strings.Contains(output, "already at version "+templates.Version) {
+		t.Errorf("unexpected output: %s", output)
+	}
+}
+
+func TestCLINewerWorkspaceRefused(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeWorkspace(t, workDir, "0.10.0", legacyWorkspaceJSONL)
+
+	for _, cmd := range []string{"list", "upgrade"} {
+		output, err := runApp(t, workDir, cmd)
+		if err == nil || !strings.Contains(output, "newer than this bragger") || !strings.Contains(output, "Install bragger v0.10.0 or newer.") {
+			t.Errorf("%s should be refused as newer, err=%v output=%s", cmd, err, output)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(workDir, "applications.jsonl")); string(got) != legacyWorkspaceJSONL {
+		t.Error("applications.jsonl was modified")
+	}
+	if v, _ := os.ReadFile(filepath.Join(workDir, ".bragger", "version")); string(v) != "0.10.0" {
+		t.Errorf("version file changed to %q", v)
+	}
+}
+
+func writeRawApps(t *testing.T, workDir string, lines ...string) {
+	t.Helper()
+	data := strings.Join(lines, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(workDir, "applications.jsonl"), []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCLIAutoClose(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	now := time.Now().UTC()
+	appliedAt := now.AddDate(0, 0, -40).Format(time.RFC3339)
+	interviewAt := now.AddDate(0, 0, -45).Format(time.RFC3339)
+	writeRawApps(t, workDir,
+		`{"id":"app-aaaa0001","company":"Acme","role":"Dev","status":"applied","date_applied":"2026-01-01","created_at":"`+appliedAt+`","updated_at":"`+appliedAt+`"}`,
+		`{"id":"app-bbbb0002","company":"Globex","role":"Dev","status":"interviewing","date_applied":"2026-01-01","history":[{"at":"`+interviewAt+`","status":"interviewing"}],"created_at":"`+interviewAt+`","updated_at":"`+interviewAt+`"}`,
+	)
+
+	stdout, stderr, err := runAppSplit(t, workDir, "list", "--json")
+	if err != nil {
+		t.Fatalf("list --json failed: %v\n%s", err, stderr)
+	}
+	for _, want := range []string{
+		"Closed 1 application as no-response (no change in 30+ days): app-aaaa0001",
+		"Got a late reply? bragger update <id> --status interviewing",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr missing %q:\n%s", want, stderr)
+		}
+	}
+	var apps []models.Application
+	mustJSON(t, stdout, &apps)
+	if len(apps) != 2 || apps[0].Status != models.StatusNoResponse || apps[1].Status != models.StatusInterviewing {
+		t.Errorf("unexpected apps: %+v", apps)
+	}
+
+	out, stderr, err := runAppSplit(t, workDir, "list")
+	if err != nil {
+		t.Fatalf("list failed: %v", err)
+	}
+	if !strings.Contains(out, "interviewing (quiet 45d)") {
+		t.Errorf("list missing quiet marker:\n%s", out)
+	}
+	if strings.Contains(stderr, "Closed") {
+		t.Errorf("second list repeated the notice:\n%s", stderr)
+	}
+
+	if out, err := runApp(t, workDir, "update", "app-aaaa0001", "--status", "interviewing"); err != nil {
+		t.Fatalf("update failed: %v\n%s", err, out)
+	}
+	out, err = runApp(t, workDir, "show", "app-aaaa0001")
+	if err != nil {
+		t.Fatalf("show failed: %v\n%s", err, out)
+	}
+	auto := strings.Index(out, "no-response (auto: no change in 30 days)")
+	back := strings.LastIndex(out, "interviewing")
+	if auto < 0 || back < auto {
+		t.Errorf("show timeline missing auto-close then interviewing:\n%s", out)
+	}
+
+	out, err = runApp(t, workDir, "stats")
+	if err != nil {
+		t.Fatalf("stats failed: %v", err)
+	}
+	for _, want := range []string{"withdrawn:", "no-response:"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stats missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCLIInvalidStatusListsAll(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	out, err := runApp(t, workDir, "add", "--company", "Acme", "--role", "Dev", "--status", "ghosted")
+	if err == nil {
+		t.Fatal("expected an error for an invalid status")
+	}
+	for _, s := range models.AllStatuses {
+		if !strings.Contains(out, string(s)) {
+			t.Errorf("output missing status %q:\n%s", s, out)
+		}
+	}
+}
+
+func TestCLIUpgradeRefusesInvalidStatus(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	bad := `{"id":"app-cccc0001","company":"Acme","role":"Dev","status":"phone-screen","date_applied":"2026-01-02","created_at":"2026-01-02T09:00:00Z","updated_at":"2026-01-02T09:00:00Z"}` + "\n"
+	writeWorkspace(t, workDir, "0.4.0", bad)
+
+	output, err := runApp(t, workDir, "upgrade")
+	if err == nil || !strings.Contains(output, `unknown status "phone-screen"`) {
+		t.Fatalf("upgrade should fail, err=%v output=%s", err, output)
+	}
+	if v, _ := os.ReadFile(filepath.Join(workDir, ".bragger", "version")); string(v) != "0.4.0" {
+		t.Errorf("version = %q, want 0.4.0", v)
+	}
+	if got, _ := os.ReadFile(filepath.Join(workDir, "applications.jsonl")); string(got) != bad {
+		t.Error("applications.jsonl was modified")
+	}
+}
+
+func quietAppLine(id, company string, daysAgo int) string {
+	at := time.Now().UTC().AddDate(0, 0, -daysAgo).Format(time.RFC3339)
+	return `{"id":"` + id + `","company":"` + company + `","role":"Dev","status":"applied","date_applied":"2026-01-01","created_at":"` + at + `","updated_at":"` + at + `"}`
+}
+
+func TestCLIAutoCloseSkipsTargetApplication(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeRawApps(t, workDir, quietAppLine("app-aaaa0001", "Acme", 40), quietAppLine("app-aaaa0002", "Globex", 40))
+
+	_, stderr, err := runAppSplit(t, workDir, "update", "app-aaaa0001", "--status", "interviewing")
+	if err != nil {
+		t.Fatalf("update failed: %v\n%s", err, stderr)
+	}
+	if strings.Contains(stderr, "app-aaaa0001") {
+		t.Errorf("target was auto-closed:\n%s", stderr)
+	}
+	if !strings.Contains(stderr, "Closed 1 application as no-response (no change in 30+ days): app-aaaa0002") {
+		t.Errorf("other quiet app should still close:\n%s", stderr)
+	}
+
+	stdout, _, _ := runAppSplit(t, workDir, "show", "app-aaaa0001", "--json")
+	var app models.Application
+	mustJSON(t, stdout, &app)
+	if len(app.History) != 1 || app.History[0].Status != models.StatusInterviewing || app.History[0].Auto {
+		t.Errorf("history = %+v, want one interviewing event", app.History)
+	}
+}
+
+func TestCLIAutoCloseSkipsNoteTarget(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeRawApps(t, workDir, quietAppLine("app-aaaa0001", "Acme", 40))
+
+	_, stderr, err := runAppSplit(t, workDir, "note", "app-aaaa0001", "- called the recruiter")
+	if err != nil {
+		t.Fatalf("note failed: %v\n%s", err, stderr)
+	}
+	if strings.Contains(stderr, "Closed") {
+		t.Errorf("target was auto-closed:\n%s", stderr)
+	}
+	out, _ := runApp(t, workDir, "show", "app-aaaa0001")
+	if !strings.Contains(out, "note: - called the recruiter") {
+		t.Errorf("note missing:\n%s", out)
+	}
+}
+
+func TestCLINoteUsage(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	for _, args := range [][]string{{"note"}, {"note", "-x", "text"}, {"note", "app-aaaa0001"}} {
+		out, err := runApp(t, workDir, args...)
+		if err == nil || !strings.Contains(out, "Usage: bragger note") {
+			t.Errorf("%v: err=%v output=%s", args, err, out)
+		}
+	}
+}
+
+func TestCLIShowIndentsMultilineNote(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	id := addTimelineApp(t, workDir)
+	if out, err := runApp(t, workDir, "note", id, "first line\nsecond line"); err != nil {
+		t.Fatalf("note failed: %v\n%s", err, out)
+	}
+	out, _ := runApp(t, workDir, "show", id)
+	var lines []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "note: first line") || strings.Contains(l, "second line") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != 2 || strings.Index(lines[0], "first line") != strings.Index(lines[1], "second line") {
+		t.Errorf("continuation not aligned: %q", lines)
+	}
+}
+
+func TestCLIVersionNewerWorkspace(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeWorkspace(t, workDir, "0.10.0", "")
+	out, err := runApp(t, workDir, "version")
+	if err != nil {
+		t.Fatalf("version failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Install bragger v0.10.0 or newer.") || strings.Contains(out, "outdated") {
+		t.Errorf("unexpected output: %s", out)
+	}
+}
+
+func TestCLIGateSkipsNonWorkspaceCommands(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeWorkspace(t, workDir, "0.4.0", "")
+	for _, cmd := range []string{"--help", "-h", "bogus"} {
+		out, _ := runApp(t, workDir, cmd)
+		if strings.Contains(out, "bragger upgrade' first") {
+			t.Errorf("%s printed the upgrade message: %s", cmd, out)
+		}
+	}
+	if out, err := runApp(t, workDir, "kb", "list"); err == nil || !strings.Contains(out, "bragger upgrade' first") {
+		t.Errorf("kb should be gated, err=%v output=%s", err, out)
+	}
+}
+
+func TestCLILoadErrorKeepsOwnWords(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+	writeRawApps(t, workDir, `{"id":"app-aaaa0001",}`)
+	_, stderr, err := runAppSplit(t, workDir, "list")
+	if err == nil || !strings.HasPrefix(stderr, "Error: applications.jsonl line 1: invalid JSON") || strings.Contains(stderr, "closing quiet") {
+		t.Errorf("err=%v stderr=%s", err, stderr)
+	}
 }
