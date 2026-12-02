@@ -2,9 +2,9 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"strings"
 )
 
@@ -23,25 +23,12 @@ func parseOptionalPositional(fs *flag.FlagSet, args []string) (string, error) {
 	return fs.Arg(0), nil
 }
 
-// parseIDArgs parses args into fs and returns the id, which may come before
-// or after the flags. It returns an error when there is no id.
-func parseIDArgs(fs *flag.FlagSet, args []string) (string, error) {
-	id, err := parseOptionalPositional(fs, args)
-	if err != nil {
-		return "", err
-	}
-	if id == "" {
-		return "", errors.New("missing id")
-	}
-	return id, nil
-}
-
-// printJSON writes v to stdout as indented JSON followed by a newline.
-func printJSON(v any) error {
+// printJSON writes v to stdout as indented JSON followed by a newline,
+// and exits if v cannot be encoded.
+func printJSON(v any) {
 	out, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return err
+		log.Fatalf("Error encoding JSON: %v", err)
 	}
 	fmt.Println(string(out))
-	return nil
 }

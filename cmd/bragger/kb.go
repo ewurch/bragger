@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -33,8 +34,8 @@ func profileFieldLines() string {
 	return b.String()
 }
 
-func printKBUsage() {
-	fmt.Print(strings.Replace(`Candidate Knowledge Base - Manage your profile and contextual information
+func kbUsage() string {
+	return strings.Replace(`Candidate Knowledge Base - Manage your profile and contextual information
 
 Usage:
   bragger kb <subcommand> [arguments]
@@ -74,7 +75,7 @@ Examples:
 
   bragger kb update kb-a1b2c3d4 --content "Updated achievement description"
   bragger kb remove kb-a1b2c3d4
-`, "@FIELDS@\n", profileFieldLines()+"\n", 1))
+`, "@FIELDS@\n", profileFieldLines()+"\n", 1)
 }
 
 // kbFlags holds flags for kb add/update commands
@@ -102,20 +103,16 @@ func cmdKB(store *storage.KBStorage, subcommand string, args []string) {
 		cmdKBAdd(store, args)
 	case "update":
 		if len(args) < 1 {
-			fmt.Println("Usage: bragger kb update <id> [flags]")
-			os.Exit(1)
+			log.Fatal("Usage: bragger kb update <id> [flags]")
 		}
 		cmdKBUpdate(store, args[0], args[1:])
 	case "remove":
 		if len(args) < 1 {
-			fmt.Println("Usage: bragger kb remove <id>")
-			os.Exit(1)
+			log.Fatal("Usage: bragger kb remove <id>")
 		}
 		cmdKBRemove(store, args[0])
 	default:
-		fmt.Printf("Unknown kb subcommand: %s\n", subcommand)
-		printKBUsage()
-		os.Exit(1)
+		log.Fatalf("Unknown kb subcommand: %s\n%s", subcommand, kbUsage())
 	}
 }
 
@@ -124,17 +121,12 @@ func cmdKBShow(store *storage.KBStorage, args []string) {
 	asJSON := fs.Bool("json", false, "Print entries as JSON")
 	filter, err := parseOptionalPositional(fs, args)
 	if err != nil {
-		os.Exit(1)
+		log.Fatal(err)
 	}
 
 	all, err := store.Load()
 	if err != nil {
-		if *asJSON {
-			fmt.Fprintf(os.Stderr, "Error loading knowledge base: %v\n", err)
-		} else {
-			fmt.Printf("Error loading knowledge base: %v\n", err)
-		}
-		os.Exit(1)
+		log.Fatalf("Error loading knowledge base: %v", err)
 	}
 
 	entries := []*models.KBEntry{}
@@ -145,7 +137,7 @@ func cmdKBShow(store *storage.KBStorage, args []string) {
 	}
 
 	if *asJSON {
-		exitOnJSONError(printJSON(entries))
+		printJSON(entries)
 		return
 	}
 
@@ -168,46 +160,40 @@ func cmdKBShow(store *storage.KBStorage, args []string) {
 	fmt.Printf("\n%d entries\n", len(entries))
 }
 
-func fatal(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "Error: "+format+"\n", args...)
-	os.Exit(1)
-}
-
 func cmdKBAdd(store *storage.KBStorage, args []string) {
 	fs := flag.NewFlagSet("kb add", flag.ExitOnError)
 	flags := registerKBFlags(fs)
 	fs.Parse(args)
 
 	if flags.category == "" {
-		fatal("--category is required")
+		log.Fatal("Error: --category is required")
 	}
 
 	var entry *models.KBEntry
 	if models.IsProfileCategory(flags.category) {
 		if flags.content != "" {
-			fatal("--content is for context entries; %s is a profile category, use --data", flags.category)
+			log.Fatalf("Error: --content is for context entries; %s is a profile category, use --data", flags.category)
 		}
 		if flags.data == "" {
-			fatal("--data is required for the %s category", flags.category)
+			log.Fatalf("Error: --data is required for the %s category", flags.category)
 		}
 		data, err := models.CheckProfileData(flags.category, flags.data)
 		if err != nil {
-			fatal("%v", err)
+			log.Fatalf("Error: %v", err)
 		}
 		entry = models.NewProfileEntry(flags.category, data, flags.source)
 	} else {
 		if flags.data != "" {
-			fatal("--data is only for profile categories; %s is a context category, use --content", flags.category)
+			log.Fatalf("Error: --data is only for profile categories; %s is a context category, use --content", flags.category)
 		}
 		if flags.content == "" {
-			fatal("--content is required for the %s category", flags.category)
+			log.Fatalf("Error: --content is required for the %s category", flags.category)
 		}
 		entry = models.NewContextEntry(flags.category, flags.content, flags.source)
 	}
 
 	if err := store.Add(entry); err != nil {
-		fmt.Printf("Error adding entry: %v\n", err)
-		os.Exit(1)
+		log.Fatalf("Error adding entry: %v", err)
 	}
 
 	fmt.Println("Entry added successfully!")
@@ -219,12 +205,10 @@ func cmdKBAdd(store *storage.KBStorage, args []string) {
 func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
 	entry, err := store.Get(id)
 	if errors.Is(err, os.ErrNotExist) {
-		fmt.Printf("Entry not found: %s\n", id)
-		os.Exit(1)
+		log.Fatalf("Entry not found: %s", id)
 	}
 	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+		log.Fatal(err)
 	}
 
 	fs := flag.NewFlagSet("kb update", flag.ExitOnError)
@@ -232,18 +216,17 @@ func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
 	fs.Parse(args)
 
 	if fs.NFlag() == 0 {
-		fmt.Println("Error: at least one flag required for update")
-		os.Exit(1)
+		log.Fatal("Error: at least one flag required for update")
 	}
 
 	// The stored type decides what may change, whatever the category implies today.
 	var data map[string]any
 	if entry.Type == models.KBTypeProfile {
 		if flags.content != "" {
-			fatal("--content is for context entries; entry %s holds --data", id)
+			log.Fatalf("Error: --content is for context entries; entry %s holds --data", id)
 		}
 		if flags.category != "" {
-			fatal("--category cannot change on a profile entry")
+			log.Fatal("Error: --category cannot change on a profile entry")
 		}
 		if flags.data != "" {
 			if models.IsProfileCategory(entry.Category) {
@@ -253,15 +236,15 @@ func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
 				data, err = models.DecodeDataObject(flags.data)
 			}
 			if err != nil {
-				fatal("%v", err)
+				log.Fatalf("Error: %v", err)
 			}
 		}
 	} else {
 		if flags.data != "" {
-			fatal("--data is only for profile entries; entry %s holds --content", id)
+			log.Fatalf("Error: --data is only for profile entries; entry %s holds --content", id)
 		}
 		if models.IsProfileCategory(flags.category) {
-			fatal("--category %s is a profile category; a context entry cannot take it", flags.category)
+			log.Fatalf("Error: --category %s is a profile category; a context entry cannot take it", flags.category)
 		}
 	}
 
@@ -281,8 +264,7 @@ func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
 		entry = e
 	})
 	if err != nil {
-		fmt.Printf("Error updating entry: %v\n", err)
-		os.Exit(1)
+		log.Fatalf("Error updating entry: %v", err)
 	}
 
 	fmt.Println("Entry updated successfully!")
@@ -294,12 +276,10 @@ func cmdKBUpdate(store *storage.KBStorage, id string, args []string) {
 func cmdKBRemove(store *storage.KBStorage, id string) {
 	entry, err := store.Get(id)
 	if errors.Is(err, os.ErrNotExist) {
-		fmt.Printf("Entry not found: %s\n", id)
-		os.Exit(1)
+		log.Fatalf("Entry not found: %s", id)
 	}
 	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+		log.Fatal(err)
 	}
 
 	// Show what will be deleted
@@ -309,8 +289,7 @@ func cmdKBRemove(store *storage.KBStorage, id string) {
 	}
 
 	if err := store.Remove(id); err != nil {
-		fmt.Printf("Error removing entry: %v\n", err)
-		os.Exit(1)
+		log.Fatalf("Error removing entry: %v", err)
 	}
 
 	fmt.Println("Entry removed.")

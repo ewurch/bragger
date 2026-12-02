@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 
 	"github.com/ewurch/bragger/templates"
@@ -18,8 +19,7 @@ func cmdInit() {
 		err = os.WriteFile("AGENTS.md", content, 0644)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error writing AGENTS.md: %v\n", err)
-		os.Exit(1)
+		log.Fatalf("Error writing AGENTS.md: %v", err)
 	}
 	fmt.Println("Created AGENTS.md.")
 }

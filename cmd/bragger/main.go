@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -116,66 +117,55 @@ func (f *appFlags) applyToApplication(app *models.Application, now time.Time, jd
 }
 
 func main() {
+	log.SetFlags(0)
 	if len(os.Args) < 2 {
-		printUsage()
-		os.Exit(1)
+		log.Fatal(usage())
 	}
 
-	cmd := os.Args[1]
+	cmd, args := os.Args[1], os.Args[2:]
 	switch cmd {
-	case "add", "list", "show", "update", "remove", "stats":
-		skipID := ""
-		if (cmd == "update" || cmd == "remove") && len(os.Args) > 2 && !strings.HasPrefix(os.Args[2], "-") {
-			skipID = os.Args[2]
-		}
-		if err := runAutoClose(storage.New(""), time.Now(), skipID); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-	}
-
-	store := storage.New("")
-
-	kbStore := storage.NewKBStorage("")
-
-	switch os.Args[1] {
 	case "init":
 		cmdInit()
 	case "add":
-		cmdAdd(store, os.Args[2:])
+		cmdAdd(openStore(""), args)
 	case "list":
-		cmdList(store, os.Args[2:])
+		cmdList(openStore(""), args)
 	case "update":
-		if len(os.Args) < 3 {
-			fmt.Println("Usage: bragger update <id> [flags]")
-			os.Exit(1)
+		if len(args) < 1 {
+			log.Fatal("Usage: bragger update <id> [flags]")
 		}
-		cmdUpdate(store, os.Args[2], os.Args[3:])
+		cmdUpdate(openStore(args[0]), args[0], args[1:])
 	case "remove":
-		if len(os.Args) < 3 {
-			fmt.Println("Usage: bragger remove <id>")
-			os.Exit(1)
+		if len(args) < 1 {
+			log.Fatal("Usage: bragger remove <id>")
 		}
-		cmdRemove(store, os.Args[2])
+		cmdRemove(openStore(args[0]), args[0])
 	case "show":
-		cmdShow(store, os.Args[2:])
+		cmdShow(openStore(""), args)
 	case "stats":
-		cmdStats(store, os.Args[2:])
+		cmdStats(openStore(""), args)
 	case "version":
 		cmdVersion()
 	case "kb":
-		if len(os.Args) < 3 {
-			printKBUsage()
-			os.Exit(1)
+		if len(args) < 1 {
+			log.Fatal(kbUsage())
 		}
-		cmdKB(kbStore, os.Args[2], os.Args[3:])
+		cmdKB(storage.NewKBStorage(""), args[0], args[1:])
 	case "help":
-		printUsage()
+		fmt.Print(usage())
 	default:
-		fmt.Printf("Unknown command: %s\n", os.Args[1])
-		printUsage()
-		os.Exit(1)
+		log.Fatalf("Unknown command: %s\n%s", cmd, usage())
 	}
+}
+
+// openStore returns the applications store after closing quiet applications.
+// skipID is the application the running command targets, left alone.
+func openStore(skipID string) *storage.Storage {
+	store := storage.New("")
+	if err := runAutoClose(store, time.Now(), skipID); err != nil {
+		log.Fatalf("Error: %v", err)
+	}
+	return store
 }
 
 // statusList joins every valid status with sep, for messages and prompts.
@@ -187,8 +177,8 @@ func statusList(sep string) string {
 	return strings.Join(names, sep)
 }
 
-func printUsage() {
-	fmt.Printf(`bragger - job-search organizer: applications with a timeline and a candidate knowledge base
+func usage() string {
+	return fmt.Sprintf(`bragger - job-search organizer: applications with a timeline and a candidate knowledge base
 
 Usage:
   bragger <command> [arguments]
@@ -225,27 +215,23 @@ func cmdAdd(store *storage.Storage, args []string) {
 	fs.Parse(args)
 
 	if flags.company == "" || flags.role == "" {
-		fmt.Fprintln(os.Stderr, "Error: --company and --role are required")
-		os.Exit(1)
+		log.Fatal("Error: --company and --role are required")
 	}
 
 	if errMsg := flags.validate(); errMsg != "" {
-		fmt.Println(errMsg)
-		os.Exit(1)
+		log.Fatal(errMsg)
 	}
 
 	jdContent, err := flags.loadJDContent()
 	if err != nil {
-		fmt.Printf("Error reading JD file: %v\n", err)
-		os.Exit(1)
+		log.Fatalf("Error reading JD file: %v", err)
 	}
 
 	app := models.NewApplication(flags.company, flags.role)
 	flags.applyToApplication(app, time.Now(), jdContent)
 
 	if err := store.Add(app); err != nil {
-		fmt.Printf("Error adding application: %v\n", err)
-		os.Exit(1)
+		log.Fatalf("Error adding application: %v", err)
 	}
 
 	fmt.Printf("\nApplication added successfully!\n")
@@ -263,19 +249,14 @@ func cmdList(store *storage.Storage, args []string) {
 
 	apps, err := store.Load()
 	if err != nil {
-		if *asJSON {
-			fmt.Fprintf(os.Stderr, "Error loading applications: %v\n", err)
-		} else {
-			fmt.Printf("Error loading applications: %v\n", err)
-		}
-		os.Exit(1)
+		log.Fatalf("Error loading applications: %v", err)
 	}
 
 	if *asJSON {
 		if apps == nil {
 			apps = []*models.Application{}
 		}
-		exitOnJSONError(printJSON(apps))
+		printJSON(apps)
 		return
 	}
 
@@ -305,33 +286,24 @@ func cmdList(store *storage.Storage, args []string) {
 func cmdShow(store *storage.Storage, args []string) {
 	fs := flag.NewFlagSet("show", flag.ExitOnError)
 	asJSON := fs.Bool("json", false, "Print the application as JSON")
-	id, err := parseIDArgs(fs, args)
+	id, err := parseOptionalPositional(fs, args)
 	if err != nil {
-		usage := "Usage: bragger show <id> [--json]"
-		if *asJSON {
-			fmt.Fprintln(os.Stderr, usage)
-		} else {
-			fmt.Println(usage)
-		}
-		os.Exit(1)
+		log.Fatal(err)
+	}
+	if id == "" {
+		log.Fatal("Usage: bragger show <id> [--json]")
 	}
 
 	app, err := store.Get(id)
+	if errors.Is(err, os.ErrNotExist) {
+		log.Fatalf("Application not found: %s", id)
+	}
 	if err != nil {
-		msg := err.Error()
-		if errors.Is(err, os.ErrNotExist) {
-			msg = fmt.Sprintf("Application not found: %s", id)
-		}
-		if *asJSON {
-			fmt.Fprintln(os.Stderr, msg)
-		} else {
-			fmt.Println(msg)
-		}
-		os.Exit(1)
+		log.Fatal(err)
 	}
 
 	if *asJSON {
-		exitOnJSONError(printJSON(app))
+		printJSON(app)
 		return
 	}
 
@@ -376,12 +348,10 @@ func cmdShow(store *storage.Storage, args []string) {
 func cmdUpdate(store *storage.Storage, id string, args []string) {
 	app, err := store.Get(id)
 	if errors.Is(err, os.ErrNotExist) {
-		fmt.Printf("Application not found: %s\n", id)
-		os.Exit(1)
+		log.Fatalf("Application not found: %s", id)
 	}
 	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+		log.Fatal(err)
 	}
 
 	fs := flag.NewFlagSet("update", flag.ExitOnError)
@@ -395,14 +365,12 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 	}
 
 	if errMsg := flags.validate(); errMsg != "" {
-		fmt.Println(errMsg)
-		os.Exit(1)
+		log.Fatal(errMsg)
 	}
 
 	jdContent, err := flags.loadJDContent()
 	if err != nil {
-		fmt.Printf("Error reading JD file: %v\n", err)
-		os.Exit(1)
+		log.Fatalf("Error reading JD file: %v", err)
 	}
 
 	err = store.Update(id, func(a *models.Application) {
@@ -410,8 +378,7 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 		app = a
 	})
 	if err != nil {
-		fmt.Printf("Error updating application: %v\n", err)
-		os.Exit(1)
+		log.Fatalf("Error updating application: %v", err)
 	}
 
 	fmt.Println("Application updated successfully!")
@@ -425,12 +392,10 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 func cmdRemove(store *storage.Storage, id string) {
 	app, err := store.Get(id)
 	if errors.Is(err, os.ErrNotExist) {
-		fmt.Printf("Application not found: %s\n", id)
-		os.Exit(1)
+		log.Fatalf("Application not found: %s", id)
 	}
 	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+		log.Fatal(err)
 	}
 
 	if !confirm(fmt.Sprintf("Remove application for %s at %s?", app.Role, app.Company)) {
@@ -439,8 +404,7 @@ func cmdRemove(store *storage.Storage, id string) {
 	}
 
 	if err := store.Remove(id); err != nil {
-		fmt.Printf("Error removing application: %v\n", err)
-		os.Exit(1)
+		log.Fatalf("Error removing application: %v", err)
 	}
 
 	fmt.Println("Application removed.")
@@ -507,18 +471,13 @@ func cmdStats(store *storage.Storage, args []string) {
 
 	apps, err := store.Load()
 	if err != nil {
-		if *asJSON {
-			fmt.Fprintf(os.Stderr, "Error loading applications: %v\n", err)
-		} else {
-			fmt.Printf("Error loading applications: %v\n", err)
-		}
-		os.Exit(1)
+		log.Fatalf("Error loading applications: %v", err)
 	}
 
 	st := computeStats(apps)
 
 	if *asJSON {
-		exitOnJSONError(printJSON(st))
+		printJSON(st)
 		return
 	}
 
@@ -537,12 +496,4 @@ func cmdStats(store *storage.Storage, args []string) {
 	fmt.Printf("Response rate: %.1f%%\n", st.ResponseRate)
 	fmt.Printf("Interview rate: %.1f%%\n", st.InterviewRate)
 	fmt.Printf("Offer rate: %.1f%%\n", st.OfferRate)
-}
-
-// exitOnJSONError reports a JSON encoding failure on stderr and exits.
-func exitOnJSONError(err error) {
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error encoding JSON: %v\n", err)
-		os.Exit(1)
-	}
 }

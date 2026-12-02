@@ -196,7 +196,7 @@ func TestCLIAddErrors(t *testing.T) {
 	defer cleanup()
 
 	t.Run("missing role", func(t *testing.T) {
-		output, err := runApp(t, workDir, "add", "--company", "TestCorp")
+		_, output, err := runAppSplit(t, workDir, "add", "--company", "TestCorp")
 		if err == nil {
 			t.Error("expected error when role is missing")
 		}
@@ -206,7 +206,7 @@ func TestCLIAddErrors(t *testing.T) {
 	})
 
 	t.Run("missing company", func(t *testing.T) {
-		output, err := runApp(t, workDir, "add", "--role", "Engineer")
+		_, output, err := runAppSplit(t, workDir, "add", "--role", "Engineer")
 		if err == nil {
 			t.Error("expected error when company is missing")
 		}
@@ -219,7 +219,7 @@ func TestCLIAddErrors(t *testing.T) {
 		jdPath := filepath.Join(workDir, "jd.txt")
 		os.WriteFile(jdPath, []byte("test"), 0644)
 
-		output, err := runApp(t, workDir, "add",
+		_, output, err := runAppSplit(t, workDir, "add",
 			"--company", "TestCorp",
 			"--role", "Engineer",
 			"--jd-content", "inline content",
@@ -233,7 +233,7 @@ func TestCLIAddErrors(t *testing.T) {
 	})
 
 	t.Run("jd-file not found", func(t *testing.T) {
-		output, err := runApp(t, workDir, "add",
+		_, output, err := runAppSplit(t, workDir, "add",
 			"--company", "TestCorp",
 			"--role", "Engineer",
 			"--jd-file", "/nonexistent/path/jd.txt")
@@ -246,7 +246,7 @@ func TestCLIAddErrors(t *testing.T) {
 	})
 
 	t.Run("invalid status", func(t *testing.T) {
-		output, err := runApp(t, workDir, "add",
+		_, output, err := runAppSplit(t, workDir, "add",
 			"--company", "TestCorp",
 			"--role", "Engineer",
 			"--status", "invalid-status")
@@ -259,7 +259,7 @@ func TestCLIAddErrors(t *testing.T) {
 	})
 
 	t.Run("invalid date format", func(t *testing.T) {
-		output, err := runApp(t, workDir, "add",
+		_, output, err := runAppSplit(t, workDir, "add",
 			"--company", "TestCorp",
 			"--role", "Engineer",
 			"--date", "15-01-2025")
@@ -272,7 +272,7 @@ func TestCLIAddErrors(t *testing.T) {
 	})
 
 	t.Run("invalid date value", func(t *testing.T) {
-		output, err := runApp(t, workDir, "add",
+		_, output, err := runAppSplit(t, workDir, "add",
 			"--company", "TestCorp",
 			"--role", "Engineer",
 			"--date", "not-a-date")
@@ -449,7 +449,7 @@ func TestCLIUpdateErrors(t *testing.T) {
 	appID := extractAppID(addOutput)
 
 	t.Run("update non-existent app", func(t *testing.T) {
-		output, err := runApp(t, workDir, "update", "app-nonexistent", "--status", "offer")
+		_, output, err := runAppSplit(t, workDir, "update", "app-nonexistent", "--status", "offer")
 		if err == nil {
 			t.Error("expected error for non-existent app")
 		}
@@ -459,7 +459,7 @@ func TestCLIUpdateErrors(t *testing.T) {
 	})
 
 	t.Run("update with invalid status", func(t *testing.T) {
-		output, err := runApp(t, workDir, "update", appID, "--status", "invalid")
+		_, output, err := runAppSplit(t, workDir, "update", appID, "--status", "invalid")
 		if err == nil {
 			t.Error("expected error for invalid status")
 		}
@@ -469,7 +469,7 @@ func TestCLIUpdateErrors(t *testing.T) {
 	})
 
 	t.Run("update with invalid date", func(t *testing.T) {
-		output, err := runApp(t, workDir, "update", appID, "--date", "not-a-date")
+		_, output, err := runAppSplit(t, workDir, "update", appID, "--date", "not-a-date")
 		if err == nil {
 			t.Error("expected error for invalid date")
 		}
@@ -482,7 +482,7 @@ func TestCLIUpdateErrors(t *testing.T) {
 		jdPath := filepath.Join(workDir, "jd.txt")
 		os.WriteFile(jdPath, []byte("test"), 0644)
 
-		output, err := runApp(t, workDir, "update", appID,
+		_, output, err := runAppSplit(t, workDir, "update", appID,
 			"--jd-content", "inline",
 			"--jd-file", jdPath)
 		if err == nil {
@@ -674,7 +674,7 @@ func TestKBAddErrors(t *testing.T) {
 	os.WriteFile(kbPath, []byte{}, 0644)
 
 	t.Run("missing category", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "add",
+		_, output, err := runAppSplit(t, workDir, "kb", "add",
 			"--data", `{"name":"John"}`)
 		if err == nil {
 			t.Error("expected error when category is missing")
@@ -685,7 +685,7 @@ func TestKBAddErrors(t *testing.T) {
 	})
 
 	t.Run("missing data for profile", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "add",
+		_, output, err := runAppSplit(t, workDir, "kb", "add",
 			"--category", "contact")
 		if err == nil {
 			t.Error("expected error when data is missing")
@@ -696,7 +696,7 @@ func TestKBAddErrors(t *testing.T) {
 	})
 
 	t.Run("missing content for context", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "add",
+		_, output, err := runAppSplit(t, workDir, "kb", "add",
 			"--category", "achievement")
 		if err == nil {
 			t.Error("expected error when content is missing")
@@ -707,7 +707,7 @@ func TestKBAddErrors(t *testing.T) {
 	})
 
 	t.Run("invalid JSON data", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "add",
+		_, output, err := runAppSplit(t, workDir, "kb", "add",
 			"--category", "contact",
 			"--data", `{invalid json}`)
 		if err == nil {
@@ -719,7 +719,7 @@ func TestKBAddErrors(t *testing.T) {
 	})
 
 	t.Run("contact missing required field", func(t *testing.T) {
-		output, err := runApp(t, workDir, "kb", "add",
+		_, output, err := runAppSplit(t, workDir, "kb", "add",
 			"--category", "contact",
 			"--data", `{"name":"John"}`) // missing email
 		if err == nil {
@@ -915,7 +915,7 @@ func TestKBContextGone(t *testing.T) {
 	workDir, cleanup := setupIntegrationTest(t)
 	defer cleanup()
 
-	out, err := runApp(t, workDir, "kb", "context")
+	_, out, err := runAppSplit(t, workDir, "kb", "context")
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
 		t.Fatalf("expected exit 1, got %v\n%s", err, out)
@@ -1671,7 +1671,7 @@ func TestCLIUpdateNoFlagsPrintsUsage(t *testing.T) {
 func TestCLINoteCommandGone(t *testing.T) {
 	workDir, cleanup := setupIntegrationTest(t)
 	defer cleanup()
-	out, err := runApp(t, workDir, "note", "app-aaaa0001", "hi")
+	_, out, err := runAppSplit(t, workDir, "note", "app-aaaa0001", "hi")
 	if err == nil || !strings.Contains(out, "Unknown command: note") {
 		t.Errorf("err=%v output=%s", err, out)
 	}
@@ -1733,5 +1733,53 @@ func TestKBUpdateProfileEntryInOtherCategory(t *testing.T) {
 	stdout, _, _ = runAppSplit(t, workDir, "kb", "show", "--json")
 	if !strings.Contains(stdout, `"note": "new"`) && !strings.Contains(stdout, `"note":"new"`) {
 		t.Errorf("data not updated:\n%s", stdout)
+	}
+}
+
+func TestCLIErrorsOnStderr(t *testing.T) {
+	cases := []struct {
+		name  string
+		args  []string
+		stdin string
+		setup func(dir string)
+	}{
+		{name: "show missing", args: []string{"show", "nosuch"}},
+		{name: "update missing", args: []string{"update", "nosuch", "--status", "rejected"}},
+		{name: "remove missing", args: []string{"remove", "nosuch"}, stdin: "y\n"},
+		{name: "kb update missing", args: []string{"kb", "update", "nosuch", "--content", "x"}},
+		{name: "add without role", args: []string{"add", "--company", "Acme"}},
+		{
+			name: "list --json malformed file",
+			args: []string{"list", "--json"},
+			setup: func(dir string) {
+				os.WriteFile(filepath.Join(dir, "applications.jsonl"), []byte("{not json\n"), 0644)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			workDir, cleanup := setupIntegrationTest(t)
+			defer cleanup()
+			if tc.setup != nil {
+				tc.setup(workDir)
+			}
+			cmd := exec.Command(binaryPath, tc.args...)
+			cmd.Dir = workDir
+			cmd.Stdin = strings.NewReader(tc.stdin)
+			var out, errOut bytes.Buffer
+			cmd.Stdout = &out
+			cmd.Stderr = &errOut
+			err := cmd.Run()
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+				t.Errorf("exit = %v, want exit status 1", err)
+			}
+			if out.Len() != 0 {
+				t.Errorf("stdout = %q, want empty", out.String())
+			}
+			if errOut.Len() == 0 {
+				t.Error("stderr is empty")
+			}
+		})
 	}
 }
