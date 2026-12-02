@@ -1893,3 +1893,13 @@ func TestCLIReadOnlyWorkspaceStillReads(t *testing.T) {
 		mustJSON(t, stdout, &v)
 	}
 }
+
+func TestCLIShowLoneDashDoesNotCrash(t *testing.T) {
+	workDir := setupIntegrationTest(t)
+	for _, args := range [][]string{{"show", "-"}, {"kb", "show", "-"}} {
+		_, stderr, err := runAppSplit(t, workDir, args...)
+		if exitCode(err) > 1 || strings.Contains(stderr, "goroutine") || strings.Contains(stderr, "stack overflow") {
+			t.Errorf("%v: exit %d, stderr %.300s", args, exitCode(err), stderr)
+		}
+	}
+}
