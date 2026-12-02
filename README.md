@@ -92,6 +92,11 @@ bragger stats --json
 # Update status
 bragger update app-a1b2c3d4 --status "interviewing" --notes "Phone screen scheduled"
 
+# Statuses: applied, interviewing, rejected, offer, withdrawn, no-response.
+# An applied application with no change for 30 days is closed as no-response
+# (shown in its timeline as auto). A late reply is just:
+bragger update app-a1b2c3d4 --status interviewing
+
 # Add a note to the timeline
 bragger note app-a1b2c3d4 "Sent thank-you email"
 ```

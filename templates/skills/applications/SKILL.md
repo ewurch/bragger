@@ -20,7 +20,7 @@ Never edit `applications.jsonl` or `candidate-kb.jsonl` directly. bragger refuse
   "id": "app-xyz",
   "company": "Company Name",
   "role": "Job Title",
-  "status": "applied|interviewing|rejected|offer",
+  "status": "applied|interviewing|rejected|offer|withdrawn|no-response",
   "date_applied": "2025-01-15",
   "jd_url": "https://...",
   "jd_content": "Full job description...",
@@ -100,6 +100,10 @@ Update status or other fields of an existing application.
 - `interviewing` - In interview process
 - `rejected` - Application rejected
 - `offer` - Received offer
+- `withdrawn` - You pulled out
+- `no-response` - Never heard back (bragger sets it automatically, see below)
+
+**Auto-close:** bragger sets an `applied` application to `no-response` when it has had no change for 30 days. It records an event with `"auto": true` and prints a notice on stderr. A late reply is a normal `bragger update <id> --status interviewing`. `interviewing` applications are never auto-closed; `bragger list` marks them `(quiet <n>d)` after 30 quiet days.
 
 **User requests:**
 - "Update app-xxx to interviewing"
@@ -157,7 +161,7 @@ bragger remove <id>      # Remove with confirmation
 |------|----------|-------------|
 | `--company` | Yes (with flags) | Company name |
 | `--role` | Yes (with flags) | Job title |
-| `--status` | No | Status: applied, interviewing, rejected, offer (default: applied) |
+| `--status` | No | Status: applied, interviewing, rejected, offer, withdrawn, no-response (default: applied) |
 | `--date` | No | Date applied in YYYY-MM-DD format (default: today) |
 | `--jd-url` | No | Job description URL |
 | `--jd-content` | No | Job description text (inline) |

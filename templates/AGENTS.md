@@ -41,6 +41,8 @@ bragger note <id> "text"     # Add a note to the timeline
 bragger remove <id>          # Remove an application
 ```
 
+Statuses: `applied`, `interviewing`, `rejected`, `offer`, `withdrawn`, `no-response`. bragger closes an `applied` application as `no-response` after 30 days without a change (timeline event marked `auto`); a late reply is a normal `bragger update <id> --status interviewing`. It never closes `interviewing` applications.
+
 Never edit `applications.jsonl` or `candidate-kb.jsonl` directly. bragger refuses to read a file with a malformed line.
 
 ## PDF Generation

@@ -37,7 +37,7 @@ func registerAppFlags(fs *flag.FlagSet) *appFlags {
 	f := &appFlags{}
 	fs.StringVar(&f.company, "company", "", "Company name")
 	fs.StringVar(&f.role, "role", "", "Job title")
-	fs.StringVar(&f.status, "status", "", "Application status (applied/interviewing/rejected/offer)")
+	fs.StringVar(&f.status, "status", "", "Application status ("+statusList("/")+")")
 	fs.StringVar(&f.date, "date", "", "Date applied (YYYY-MM-DD format)")
 	fs.StringVar(&f.jdURL, "jd-url", "", "Job description URL")
 	fs.StringVar(&f.jdContent, "jd-content", "", "Job description text (inline)")
@@ -66,7 +66,7 @@ func (f *appFlags) validate() string {
 	if f.status != "" {
 		status := models.Status(f.status)
 		if !status.IsValid() {
-			return "Error: --status must be one of: applied, interviewing, rejected, offer"
+			return "Error: --status must be one of: " + statusList(", ")
 		}
 	}
 
@@ -136,6 +136,13 @@ func main() {
 	cmd := os.Args[1]
 	if cmd != "init" && cmd != "upgrade" && cmd != "help" && cmd != "version" {
 		requireCurrentWorkspace()
+		switch cmd {
+		case "add", "list", "show", "update", "remove", "stats", "note":
+			if err := runAutoClose(storage.New(""), time.Now()); err != nil {
+				fmt.Fprintf(os.Stderr, "Error closing quiet applications: %v\n", err)
+				os.Exit(1)
+			}
+		}
 	}
 
 	store := storage.New("")
@@ -186,6 +193,15 @@ func main() {
 	}
 }
 
+// statusList joins every valid status with sep, for messages and prompts.
+func statusList(sep string) string {
+	names := make([]string, len(models.AllStatuses))
+	for i, s := range models.AllStatuses {
+		names[i] = string(s)
+	}
+	return strings.Join(names, sep)
+}
+
 func printUsage() {
 	fmt.Println(`Bragger - Job application tracker and AI-powered resume generator
 
@@ -209,7 +225,7 @@ Commands:
 Flags for add command (optional - without flags, runs interactively):
   --company        Company name (required with flags)
   --role           Job title (required with flags)
-  --status         Status: applied, interviewing, rejected, offer (default: applied)
+  --status         Status: applied, interviewing, rejected, offer, withdrawn, no-response (default: applied)
   --date           Date applied in YYYY-MM-DD format (default: today)
   --jd-url         Job description URL
   --jd-content     Job description text (inline)
@@ -363,16 +379,21 @@ func cmdList(store *storage.Storage, args []string) {
 		return
 	}
 
+	now := time.Now()
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "ID\tCOMPANY\tROLE\tSTATUS\tDATE APPLIED")
 	fmt.Fprintln(w, "--\t-------\t----\t------\t------------")
 
 	for _, app := range apps {
+		status := string(app.Status)
+		if q := app.QuietDays(now); q > 0 {
+			status = fmt.Sprintf("%s (quiet %dd)", status, q)
+		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
 			app.ID,
 			truncate(app.Company, 20),
 			truncate(app.Role, 25),
-			app.Status,
+			status,
 			app.DateApplied,
 		)
 	}
@@ -522,14 +543,14 @@ func cmdUpdate(store *storage.Storage, id string, args []string) {
 		reader := bufio.NewReader(os.Stdin)
 
 		fmt.Printf("Current status: %s\n", app.Status)
-		fmt.Print("New status (applied/interviewing/rejected/offer) [enter to skip]: ")
+		fmt.Printf("New status (%s) [enter to skip]: ", statusList("/"))
 		status, _ := reader.ReadString('\n')
 		status = strings.TrimSpace(status)
 
 		if status != "" {
 			newStatus := models.Status(status)
 			if !newStatus.IsValid() {
-				fmt.Println("Invalid status. Must be: applied, interviewing, rejected, or offer")
+				fmt.Printf("Invalid status. Must be one of: %s\n", statusList(", "))
 				os.Exit(1)
 			}
 
@@ -639,14 +660,12 @@ type appStats struct {
 // as percentages.
 func computeStats(apps []*models.Application) appStats {
 	st := appStats{
-		Total: len(apps),
-		ByStatus: map[string]int{
-			string(models.StatusApplied):      0,
-			string(models.StatusInterviewing): 0,
-			string(models.StatusRejected):     0,
-			string(models.StatusOffer):        0,
-		},
-		ByMonth: map[string]int{},
+		Total:    len(apps),
+		ByStatus: map[string]int{},
+		ByMonth:  map[string]int{},
+	}
+	for _, s := range models.AllStatuses {
+		st.ByStatus[string(s)] = 0
 	}
 
 	monthCounts := make(map[string]int)
@@ -740,14 +759,7 @@ func cmdStats(store *storage.Storage, args []string) {
 
 	// Print status breakdown
 	fmt.Println("By Status:")
-	statuses := []models.Status{
-		models.StatusApplied,
-		models.StatusInterviewing,
-		models.StatusRejected,
-		models.StatusOffer,
-	}
-
-	for _, status := range statuses {
+	for _, status := range models.AllStatuses {
 		count := st.ByStatus[string(status)]
 		pct := float64(count) / float64(total) * 100
 		bar := renderBar(count, maxCount, 20)

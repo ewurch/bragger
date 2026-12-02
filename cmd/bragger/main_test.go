@@ -1476,3 +1476,91 @@ func TestCLINewerWorkspaceRefused(t *testing.T) {
 		t.Errorf("version file changed to %q", v)
 	}
 }
+
+func writeRawApps(t *testing.T, workDir string, lines ...string) {
+	t.Helper()
+	data := strings.Join(lines, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(workDir, "applications.jsonl"), []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCLIAutoClose(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	now := time.Now().UTC()
+	appliedAt := now.AddDate(0, 0, -40).Format(time.RFC3339)
+	interviewAt := now.AddDate(0, 0, -45).Format(time.RFC3339)
+	writeRawApps(t, workDir,
+		`{"id":"app-aaaa0001","company":"Acme","role":"Dev","status":"applied","date_applied":"2026-01-01","created_at":"`+appliedAt+`","updated_at":"`+appliedAt+`"}`,
+		`{"id":"app-bbbb0002","company":"Globex","role":"Dev","status":"interviewing","date_applied":"2026-01-01","history":[{"at":"`+interviewAt+`","status":"interviewing"}],"created_at":"`+interviewAt+`","updated_at":"`+interviewAt+`"}`,
+	)
+
+	stdout, stderr, err := runAppSplit(t, workDir, "list", "--json")
+	if err != nil {
+		t.Fatalf("list --json failed: %v\n%s", err, stderr)
+	}
+	for _, want := range []string{
+		"Closed 1 application as no-response (no change in 30+ days): app-aaaa0001",
+		"Got a late reply? bragger update <id> --status interviewing",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr missing %q:\n%s", want, stderr)
+		}
+	}
+	var apps []models.Application
+	mustJSON(t, stdout, &apps)
+	if len(apps) != 2 || apps[0].Status != models.StatusNoResponse || apps[1].Status != models.StatusInterviewing {
+		t.Errorf("unexpected apps: %+v", apps)
+	}
+
+	out, stderr, err := runAppSplit(t, workDir, "list")
+	if err != nil {
+		t.Fatalf("list failed: %v", err)
+	}
+	if !strings.Contains(out, "interviewing (quiet 45d)") {
+		t.Errorf("list missing quiet marker:\n%s", out)
+	}
+	if strings.Contains(stderr, "Closed") {
+		t.Errorf("second list repeated the notice:\n%s", stderr)
+	}
+
+	if out, err := runApp(t, workDir, "update", "app-aaaa0001", "--status", "interviewing"); err != nil {
+		t.Fatalf("update failed: %v\n%s", err, out)
+	}
+	out, err = runApp(t, workDir, "show", "app-aaaa0001")
+	if err != nil {
+		t.Fatalf("show failed: %v\n%s", err, out)
+	}
+	auto := strings.Index(out, "no-response (auto: no change in 30 days)")
+	back := strings.LastIndex(out, "interviewing")
+	if auto < 0 || back < auto {
+		t.Errorf("show timeline missing auto-close then interviewing:\n%s", out)
+	}
+
+	out, err = runApp(t, workDir, "stats")
+	if err != nil {
+		t.Fatalf("stats failed: %v", err)
+	}
+	for _, want := range []string{"withdrawn:", "no-response:"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stats missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCLIInvalidStatusListsAll(t *testing.T) {
+	workDir, cleanup := setupIntegrationTest(t)
+	defer cleanup()
+
+	out, err := runApp(t, workDir, "add", "--company", "Acme", "--role", "Dev", "--status", "ghosted")
+	if err == nil {
+		t.Fatal("expected an error for an invalid status")
+	}
+	for _, s := range models.AllStatuses {
+		if !strings.Contains(out, string(s)) {
+			t.Errorf("output missing status %q:\n%s", s, out)
+		}
+	}
+}

@@ -14,12 +14,22 @@ const (
 	StatusInterviewing Status = "interviewing"
 	StatusRejected     Status = "rejected"
 	StatusOffer        Status = "offer"
+	StatusWithdrawn    Status = "withdrawn"
+	StatusNoResponse   Status = "no-response"
 )
 
+// AllStatuses lists every valid status, in display order.
+var AllStatuses = []Status{StatusApplied, StatusInterviewing, StatusRejected, StatusOffer, StatusWithdrawn, StatusNoResponse}
+
+// QuietAfter is how long an application can go without a change before
+// bragger treats it as quiet.
+const QuietAfter = 30 * 24 * time.Hour
+
 func (s Status) IsValid() bool {
-	switch s {
-	case StatusApplied, StatusInterviewing, StatusRejected, StatusOffer:
-		return true
+	for _, v := range AllStatuses {
+		if s == v {
+			return true
+		}
 	}
 	return false
 }
@@ -124,4 +134,48 @@ func (a *Application) MigrateLegacy() bool {
 		changed = true
 	}
 	return changed
+}
+
+// lastChange is when the application last changed: UpdatedAt, or the applied
+// date when UpdatedAt is unset. It reports false when neither is usable.
+func (a *Application) lastChange() (time.Time, bool) {
+	if !a.UpdatedAt.IsZero() {
+		return a.UpdatedAt, true
+	}
+	t, err := time.ParseInLocation("2006-01-02", a.DateApplied, time.Local)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// AutoClose marks applied applications with no change for QuietAfter as
+// no-response, recorded as an automatic timeline event. It returns the closed
+// applications in input order.
+func AutoClose(apps []*Application, now time.Time) []*Application {
+	var closed []*Application
+	for _, a := range apps {
+		if a.Status != StatusApplied {
+			continue
+		}
+		if last, ok := a.lastChange(); ok && now.Sub(last) >= QuietAfter {
+			a.SetStatus(StatusNoResponse, now, true)
+			a.UpdatedAt = now
+			closed = append(closed, a)
+		}
+	}
+	return closed
+}
+
+// QuietDays is the whole days since the last change of an interviewing
+// application that has been quiet for QuietAfter or more, and 0 otherwise.
+func (a *Application) QuietDays(now time.Time) int {
+	if a.Status != StatusInterviewing {
+		return 0
+	}
+	last, ok := a.lastChange()
+	if !ok || now.Sub(last) < QuietAfter {
+		return 0
+	}
+	return int(now.Sub(last) / (24 * time.Hour))
 }

@@ -210,3 +210,87 @@ func TestMigrateLegacyPreservesText(t *testing.T) {
 		t.Errorf("history = %+v, want note %q", app.History, text)
 	}
 }
+
+func TestAutoClose(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	mk := func(id string, s Status, age time.Duration) *Application {
+		a := &Application{ID: id, Status: s, UpdatedAt: now.Add(-age)}
+		if s != StatusApplied {
+			a.History = []Event{{At: a.UpdatedAt, Status: s}}
+		}
+		return a
+	}
+	quiet := mk("a", StatusApplied, 30*day)
+	fresh := mk("b", StatusApplied, 29*day)
+	interviewing := mk("c", StatusInterviewing, 60*day)
+	rejected := mk("d", StatusRejected, 60*day)
+
+	closed := AutoClose([]*Application{quiet, fresh, interviewing, rejected}, now)
+
+	if len(closed) != 1 || closed[0] != quiet {
+		t.Fatalf("expected only the quiet application closed, got %v", closed)
+	}
+	if quiet.Status != StatusNoResponse {
+		t.Errorf("status = %q, want no-response", quiet.Status)
+	}
+	last := quiet.History[len(quiet.History)-1]
+	if last != (Event{At: now, Status: StatusNoResponse, Auto: true}) {
+		t.Errorf("last event = %+v", last)
+	}
+	if !quiet.UpdatedAt.Equal(now) {
+		t.Errorf("UpdatedAt = %v, want %v", quiet.UpdatedAt, now)
+	}
+	if fresh.Status != StatusApplied || len(fresh.History) != 0 {
+		t.Errorf("fresh application changed: %+v", fresh)
+	}
+	if interviewing.Status != StatusInterviewing || rejected.Status != StatusRejected {
+		t.Errorf("non-applied applications changed")
+	}
+}
+
+func TestAutoCloseZeroUpdatedAt(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.Local)
+	old := &Application{ID: "a", Status: StatusApplied, DateApplied: now.AddDate(0, 0, -60).Format("2006-01-02")}
+	bad := &Application{ID: "b", Status: StatusApplied, DateApplied: "bad"}
+
+	closed := AutoClose([]*Application{old, bad}, now)
+
+	if len(closed) != 1 || closed[0] != old {
+		t.Fatalf("expected only the dated application closed, got %v", closed)
+	}
+	if bad.Status != StatusApplied {
+		t.Errorf("application with unparseable date changed: %+v", bad)
+	}
+}
+
+func TestQuietDays(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	tests := []struct {
+		status Status
+		age    time.Duration
+		want   int
+	}{
+		{StatusInterviewing, 45 * day, 45},
+		{StatusInterviewing, 10 * day, 0},
+		{StatusApplied, 45 * day, 0},
+	}
+	for _, tt := range tests {
+		a := &Application{Status: tt.status, UpdatedAt: now.Add(-tt.age)}
+		if got := a.QuietDays(now); got != tt.want {
+			t.Errorf("%s at %v: QuietDays = %d, want %d", tt.status, tt.age, got, tt.want)
+		}
+	}
+}
+
+func TestStatusIsValidNew(t *testing.T) {
+	for _, s := range []Status{"withdrawn", "no-response"} {
+		if !s.IsValid() {
+			t.Errorf("%q should be valid", s)
+		}
+	}
+	if Status("ghosted").IsValid() {
+		t.Error("ghosted should be invalid")
+	}
+}
