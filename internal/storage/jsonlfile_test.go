@@ -127,3 +127,50 @@ func TestWriteJSONLRoundTrip(t *testing.T) {
 		t.Errorf("mode = %v, want 0644", info.Mode().Perm())
 	}
 }
+
+func TestReadJSONLTrailingData(t *testing.T) {
+	for name, content := range map[string]string{
+		"second object": "{\"id\":\"a\"}{\"id\":\"b\"}\n",
+		"garbage":       "{\"id\":\"a\"} garbage\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := readJSONL[item](writeTemp(t, content), nil)
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			for _, want := range []string{"items.jsonl", "line 1", "invalid JSON"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q missing %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestReadJSONLOversizedLine(t *testing.T) {
+	path := writeTemp(t, "{\"id\":\"a\"}\n"+strings.Repeat("x", 11*1024*1024)+"\n")
+	_, err := readJSONL[item](path, nil)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, want := range []string{"items.jsonl", "line 2"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err, want)
+		}
+	}
+}
+
+func TestReadJSONLOpenErrorNamesFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "items.jsonl")
+	if err := os.WriteFile(path, []byte("{}\n"), 0000); err != nil {
+		t.Fatal(err)
+	}
+	_, err := readJSONL[item](path, nil)
+	if err == nil {
+		t.Skip("file readable despite mode 0000 (running as root?)")
+	}
+	if strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "items.jsonl") {
+		t.Errorf("error should name base name only: %v", err)
+	}
+}

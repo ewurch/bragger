@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,18 +22,24 @@ func readJSONL[T any](path string, check func(*T) error) ([]*T, error) {
 	if os.IsNotExist(err) {
 		return []*T{}, nil
 	}
+	name := filepath.Base(path)
 	if err != nil {
-		return nil, err
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err // drop the full path; the base name is enough
+		}
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	defer file.Close()
 
-	name := filepath.Base(path)
 	items := []*T{}
 	scanner := bufio.NewScanner(file)
 	// Large buffer for big JD content
 	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024)
 
-	for n := 1; scanner.Scan(); n++ {
+	n := 0
+	for scanner.Scan() {
+		n++
 		line := scanner.Bytes()
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
@@ -44,6 +53,9 @@ func readJSONL[T any](path string, check func(*T) error) ([]*T, error) {
 			}
 			return nil, fmt.Errorf("%s line %d: invalid JSON (%v). Fix or remove that line; bragger will not read or save the file until then.", name, n, err)
 		}
+		if _, err := dec.Token(); err != io.EOF {
+			return nil, fmt.Errorf("%s line %d: invalid JSON (unexpected data after the first value). Fix or remove that line; bragger will not read or save the file until then.", name, n)
+		}
 		if check != nil {
 			if err := check(&item); err != nil {
 				return nil, fmt.Errorf("%s line %d: %w", name, n, err)
@@ -52,7 +64,7 @@ func readJSONL[T any](path string, check func(*T) error) ([]*T, error) {
 		items = append(items, &item)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("%s: %w", name, err)
+		return nil, fmt.Errorf("%s line %d: %w", name, n+1, err)
 	}
 	return items, nil
 }
